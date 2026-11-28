@@ -145,6 +145,7 @@ boxTitleCloseFgOver: cancelIconFgOver; // settings close icon and box search can
 
 boxDividerBg: windowBgOver; // gray divider in boxes and layers
 boxDividerFg: windowShadowFg; // gray divider shadow in boxes and layers
+inputFieldBg: windowBg; // default input field background
 
 paymentsTipActive: #01ad0f; // tip button text in payments checkout form
 

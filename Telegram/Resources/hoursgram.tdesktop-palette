@@ -468,3 +468,6 @@ sideBarBadgeBg: #8993D8;
 sideBarBadgeBgMuted: #3D404C;
 statisticsChartInactive: #343641C8;
 statisticsChartActive: #8993D8D8;
+boxDividerBg: #282A34;
+boxDividerFg: #282A3400;
+inputFieldBg: #34364100;

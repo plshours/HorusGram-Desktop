@@ -471,3 +471,6 @@ statisticsChartActive: #5B8CF5D8;
 walletTitleButtonCloseFgOver: #FFFFFF;
 walletTitleButtonCloseFgActiveOver: #FFFFFF;
 sideBarBadgeFg: #FFFFFF;
+boxDividerBg: #121212;
+boxDividerFg: #12121200;
+inputFieldBg: #18181800;

@@ -1032,8 +1032,8 @@ boxTextStyle: TextStyle(defaultTextStyle) {
 }
 
 defaultInputField: InputField {
-	textBg: windowBg;
-	textBgActive: windowBg;
+	textBg: inputFieldBg;
+	textBgActive: inputFieldBg;
 	textFg: windowFg;
 	textMarkBg: windowBgOver;
 	textMargins: margins(0px, 28px, 0px, 4px);
