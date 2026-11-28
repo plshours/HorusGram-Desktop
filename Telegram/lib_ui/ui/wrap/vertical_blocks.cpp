@@ -302,18 +302,23 @@ void Card::wrappedSizeUpdated(QSize size) {
 	const auto padding = this->padding();
 	const auto target = _targetWidth ? _targetWidth : width();
 	const auto inner = target - padding.left() - padding.right();
-	if (const auto weak = wrapped(); weak
+	const auto weak = wrapped();
+	if (weak
 		&& !_fixingWidth
 		&& _targetWidth > 0
 		&& inner > 0
-		&& size.width() != inner) {
+		&& weak->widthNoMargins() != inner) {
 		// The content made itself wider or narrower than the card, it
-		// is put back to the width the layout gave the card.
+		// is put back to the width the layout gave the card. The width
+		// is compared without the margins of the widget, the size here
+		// has them.
 		_fixingWidth = true;
 		weak->resizeToWidth(inner);
 		_fixingWidth = false;
-		return;
+		size = weak->size();
 	}
+	// The height always follows the content, also right after the width
+	// was put back, so a row added to a block grows its card with it.
 	const auto height = (size.height() > 0)
 		? (padding.top() + size.height() + padding.bottom())
 		: 0;
