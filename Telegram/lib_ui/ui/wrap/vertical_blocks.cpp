@@ -145,209 +145,110 @@ void Divider::paintEvent(QPaintEvent *e) {
 	}
 }
 
-// HorusGram: a run of blocks reads as a card, a rounded shape inset from
-// the sides of the panel with the rows drawn on top of it. The rows paint
-// their own background across the full width of the card, so four small
-// squares sit in its corners above them, each cutting a quarter circle out
-// of itself and leaving the panel color behind. Neighbouring blocks with no
-// divider between them make one card, so only the outer corners are cut.
-class Card final : public PaddingWrap<RpWidget> {
+// HorusGram: every run of blocks reads as a card, a rounded shape inset
+// from the sides of the panel. The blocks themselves stay plain rows of the
+// layout, inset by the padding of the cards, so the layout keeps doing all
+// the sizing. This widget lies under them and paints the cards where the
+// blocks really are. The rows paint their own background across the full
+// width of a card, so small squares sit above them in the outer corners of
+// every card, each cutting a quarter circle out of itself and leaving the
+// panel color behind.
+class CardsPainter final : public RpWidget {
 public:
-	Card(
-		QWidget *parent,
-		object_ptr<RpWidget> content,
-		const VerticalBlocks::Cards &cards);
+	CardsPainter(QWidget *parent, const VerticalBlocks::Cards &cards);
 
-	void setEdges(bool top, bool bottom);
+	void setRuns(std::vector<QRect> runs);
 
 protected:
-	int resizeGetHeight(int newWidth) override;
-	void wrappedSizeUpdated(QSize size) override;
 	void paintEvent(QPaintEvent *e) override;
 
 private:
-	static constexpr auto kCorners = 4;
-
-	void createCorners();
-	void placeCorners();
-	void scheduleCornerUpdate();
-	[[nodiscard]] QRect cardRect() const;
-	[[nodiscard]] int cardRadius(QSize size) const;
+	[[nodiscard]] int radiusFor(const QRect &rect) const;
+	[[nodiscard]] not_null<RpWidget*> corner(int index);
 
 	const int _radius = 0;
-	int _targetWidth = 0;
-	bool _fixingWidth = false;
-	std::array<RpWidget*, kCorners> _corners = { nullptr };
-	bool _top = true;
-	bool _bottom = true;
-	bool _cornerUpdateScheduled = false;
+	std::vector<QRect> _runs;
+	std::vector<RpWidget*> _corners;
 
 };
 
-Card::Card(
+CardsPainter::CardsPainter(
 	QWidget *parent,
-	object_ptr<RpWidget> content,
 	const VerticalBlocks::Cards &cards)
-: PaddingWrap(parent, std::move(content), cards.padding)
+: RpWidget(parent)
 , _radius(cards.radius) {
-	createCorners();
-	sizeValue() | rpl::on_next([=](QSize) {
-		placeCorners();
-	}, lifetime());
-	events() | rpl::filter([](not_null<QEvent*> event) {
-		const auto type = event->type();
-		return (type == QEvent::ChildAdded)
-			|| (type == QEvent::LayoutRequest);
-	}) | rpl::on_next([=](not_null<QEvent*>) {
-		scheduleCornerUpdate();
-	}, lifetime());
 }
 
-void Card::setEdges(bool top, bool bottom) {
-	if (_top == top && _bottom == bottom) {
-		return;
-	}
-	_top = top;
-	_bottom = bottom;
-	placeCorners();
-	update();
-}
-
-QRect Card::cardRect() const {
-	const auto padding = this->padding();
-	return rect().marginsRemoved(
-		QMargins(padding.left(), 0, padding.right(), 0));
-}
-
-int Card::cardRadius(QSize size) const {
+int CardsPainter::radiusFor(const QRect &rect) const {
 	return std::max(1, std::min(
 		_radius,
-		std::min(size.width(), size.height()) / 2));
+		std::min(rect.width(), rect.height()) / 2));
 }
 
-void Card::createCorners() {
-	for (auto i = 0; i != kCorners; ++i) {
-		const auto corner = CreateChild<RpWidget>(this);
-		corner->setAttribute(Qt::WA_TransparentForMouseEvents);
+not_null<RpWidget*> CardsPainter::corner(int index) {
+	while (int(_corners.size()) <= index) {
+		const auto parent = parentWidget();
+		const auto widget = CreateChild<RpWidget>(parent);
+		widget->setAttribute(Qt::WA_TransparentForMouseEvents);
+		const auto i = int(_corners.size());
 		const auto right = (i % 2) != 0;
-		const auto bottom = (i / 2) != 0;
-		corner->paintRequest() | rpl::on_next([=] {
-			const auto side = corner->width();
+		const auto bottom = ((i / 2) % 2) != 0;
+		widget->paintRequest() | rpl::on_next([=] {
+			const auto side = widget->width();
 			auto cut = QPainterPath();
-			cut.addRect(corner->rect());
+			cut.addRect(widget->rect());
 			auto circle = QPainterPath();
 			circle.addEllipse(QRectF(
 				right ? -side : 0,
 				bottom ? -side : 0,
 				2 * side,
 				2 * side));
-			auto p = QPainter(corner);
+			auto p = QPainter(widget);
 			auto hq = PainterHighQualityEnabler(p);
 			p.fillPath(cut.subtracted(circle), st::boxBg);
-		}, corner->lifetime());
-		_corners[i] = corner;
+		}, widget->lifetime());
+		_corners.push_back(widget);
 	}
+	return _corners[index];
 }
 
-void Card::placeCorners() {
-	const auto card = cardRect();
-	const auto side = card.isEmpty() ? 0 : cardRadius(card.size());
-	for (auto i = 0; i != kCorners; ++i) {
-		const auto corner = _corners[i];
-		const auto right = (i % 2) != 0;
-		const auto bottom = (i / 2) != 0;
-		if (!side || (bottom ? !_bottom : !_top)) {
-			corner->hide();
-			continue;
+void CardsPainter::setRuns(std::vector<QRect> runs) {
+	_runs = std::move(runs);
+	auto used = 0;
+	for (const auto &run : _runs) {
+		const auto side = radiusFor(run);
+		for (auto i = 0; i != 4; ++i) {
+			const auto right = (i % 2) != 0;
+			const auto bottom = (i / 2) != 0;
+			const auto widget = corner(used++);
+			widget->setGeometry(
+				right ? (run.x() + run.width() - side) : run.x(),
+				bottom ? (run.y() + run.height() - side) : run.y(),
+				side,
+				side);
+			widget->show();
+			widget->raise();
+			widget->update();
 		}
-		corner->setGeometry(
-			right ? (card.x() + card.width() - side) : card.x(),
-			bottom ? (card.y() + card.height() - side) : card.y(),
-			side,
-			side);
-		corner->show();
-		corner->raise();
-		corner->update();
 	}
-}
-
-// The rows of a block are created again when it is rebuilt and a fresh
-// child sits above the corners. Any such event puts them back on top, once
-// per event loop pass.
-void Card::scheduleCornerUpdate() {
-	if (_cornerUpdateScheduled) {
-		return;
+	for (auto i = used; i < int(_corners.size()); ++i) {
+		_corners[i]->hide();
 	}
-	_cornerUpdateScheduled = true;
-	PostponeCall(this, [=] {
-		_cornerUpdateScheduled = false;
-		placeCorners();
-	});
+	update();
 }
 
-// A block that hides itself collapses to no height at all, and the card
-// collapses with it so that no empty rounded shape is left behind.
-int Card::resizeGetHeight(int newWidth) {
-	_targetWidth = newWidth;
-	const auto result = PaddingWrap::resizeGetHeight(newWidth);
-	const auto weak = wrapped();
-	return (weak && weak->height()) ? result : 0;
-}
-
-// The width of a card is the width the layout gives it, never the width of
-// its content: a block created hidden still has the width it was born with,
-// which is the whole layout, and a card taking that from it stuck out of the
-// panel on the right. Only the height follows the content.
-void Card::wrappedSizeUpdated(QSize size) {
-	const auto padding = this->padding();
-	const auto target = _targetWidth ? _targetWidth : width();
-	const auto inner = target - padding.left() - padding.right();
-	const auto weak = wrapped();
-	if (weak
-		&& !_fixingWidth
-		&& _targetWidth > 0
-		&& inner > 0
-		&& weak->widthNoMargins() != inner) {
-		// The content made itself wider or narrower than the card, it
-		// is put back to the width the layout gave the card. The width
-		// is compared without the margins of the widget, the size here
-		// has them.
-		_fixingWidth = true;
-		weak->resizeToWidth(inner);
-		_fixingWidth = false;
-		size = weak->size();
-	}
-	// The height always follows the content, also right after the width
-	// was put back, so a row added to a block grows its card with it.
-	const auto height = (size.height() > 0)
-		? (padding.top() + size.height() + padding.bottom())
-		: 0;
-	resize(target, height);
-}
-
-void Card::paintEvent(QPaintEvent *e) {
-	const auto card = cardRect();
-	if (card.isEmpty()) {
+void CardsPainter::paintEvent(QPaintEvent *e) {
+	if (_runs.empty()) {
 		return;
 	}
 	auto p = QPainter(this);
 	auto hq = PainterHighQualityEnabler(p);
-	const auto radius = cardRadius(card.size());
-	auto path = QPainterPath();
-	path.addRoundedRect(card, radius, radius);
-	if (!_top) {
-		path.addRect(QRect(card.x(), card.y(), card.width(), radius));
-	}
-	if (!_bottom) {
-		path.addRect(QRect(
-			card.x(),
-			card.y() + card.height() - radius,
-			card.width(),
-			radius));
-	}
 	p.setPen(Qt::NoPen);
 	p.setBrush(st::windowBg);
-	p.drawPath(path.simplified());
+	for (const auto &run : _runs) {
+		const auto radius = radiusFor(run);
+		p.drawRoundedRect(run, radius, radius);
+	}
 }
 
 } // namespace
@@ -363,7 +264,6 @@ struct VerticalBlocks::State {
 		Kind kind = Kind::Part;
 		QPointer<RpWidget> part;
 		SlideWrap<RpWidget> *slide = nullptr;
-		QPointer<RpWidget> card;
 		QPointer<SlideWrap<Divider>> divider;
 		bool shown = true;
 		bool filled = false;
@@ -382,6 +282,8 @@ struct VerticalBlocks::State {
 	void refresh();
 	void compute();
 	void apply();
+	void scheduleCards();
+	void placeCards();
 
 	const not_null<VerticalLayout*> layout;
 	const Args args;
@@ -390,11 +292,21 @@ struct VerticalBlocks::State {
 	bool refreshing = false;
 	bool refreshAgain = false;
 	bool relayoutQueued = false;
+	CardsPainter *cards = nullptr;
+	bool cardsQueued = false;
 };
 
 VerticalBlocks::State::State(not_null<VerticalLayout*> layout, Args args)
 : layout(layout)
 , args(args) {
+	if (args.cards) {
+		cards = CreateChild<CardsPainter>(layout.get(), *args.cards);
+		cards->setAttribute(Qt::WA_TransparentForMouseEvents);
+		cards->lower();
+		layout->sizeValue() | rpl::on_next([=] {
+			scheduleCards();
+		}, cards->lifetime());
+	}
 	InvokeQueued(layout, [=] {
 		refresh();
 		building = false;
@@ -402,25 +314,28 @@ VerticalBlocks::State::State(not_null<VerticalLayout*> layout, Args args)
 }
 
 void VerticalBlocks::State::addPart(Part &&part) {
-	auto widget = std::move(part.widget);
-	const auto inner = dynamic_cast<SlideWrap<RpWidget>*>(widget.data());
-	auto card = (Card*)nullptr;
-	if (args.cards) {
-		auto owned = object_ptr<Card>(layout, std::move(widget), *args.cards);
-		card = owned.data();
-		widget = std::move(owned);
-	}
-	const auto raw = layout->add(std::move(widget));
+	const auto raw = args.cards
+		? layout->add(
+			std::move(part.widget),
+			QMargins(
+				args.cards->padding.left(),
+				0,
+				args.cards->padding.right(),
+				0))
+		: layout->add(std::move(part.widget));
 	const auto index = int(items.size());
-	const auto slide = inner
-		? inner
-		: dynamic_cast<SlideWrap<RpWidget>*>(raw);
-	items.push_back({
-		.kind = Kind::Part,
-		.part = raw,
-		.slide = slide,
-		.card = card,
-	});
+	const auto slide = dynamic_cast<SlideWrap<RpWidget>*>(raw);
+	items.push_back({ .kind = Kind::Part, .part = raw, .slide = slide });
+	if (cards) {
+		// The card is drawn where the block really is, so it follows
+		// every move and resize the layout makes.
+		raw->geometryValue() | rpl::on_next([=] {
+			scheduleCards();
+		}, raw->lifetime());
+		raw->shownValue() | rpl::on_next([=] {
+			scheduleCards();
+		}, raw->lifetime());
+	}
 	if (slide) {
 		slide->toggledValue() | rpl::on_next([=] {
 			refresh();
@@ -576,27 +491,8 @@ void VerticalBlocks::State::apply() {
 	const auto animated = building
 		? anim::type::instant
 		: anim::type::normal;
-	if (args.cards) {
-		const auto count = int(items.size());
-		const auto isPart = [&](int index) {
-			return (index >= 0)
-				&& (index < count)
-				&& (items[index].kind == Kind::Part);
-		};
-		auto previous = -1;
-		for (auto i = 0; i != count; ++i) {
-			if (!items[i].visible) {
-				continue;
-			}
-			if (const auto card = static_cast<Card*>(items[i].card.data())) {
-				auto next = i + 1;
-				while (next < count && !items[next].visible) {
-					++next;
-				}
-				card->setEdges(!isPart(previous), !isPart(next));
-			}
-			previous = i;
-		}
+	if (cards) {
+		scheduleCards();
 	}
 	auto changed = false;
 	for (const auto &item : items) {
@@ -621,6 +517,45 @@ void VerticalBlocks::State::apply() {
 		relayoutQueued = false;
 		layout->resizeToWidth(layout->widthNoMargins());
 	});
+}
+
+void VerticalBlocks::State::scheduleCards() {
+	if (!cards || cardsQueued) {
+		return;
+	}
+	cardsQueued = true;
+	InvokeQueued(cards, [=] {
+		cardsQueued = false;
+		placeCards();
+	});
+}
+
+void VerticalBlocks::State::placeCards() {
+	// Neighbouring visible blocks with no visible divider between them make
+	// one card, its rectangle is the union of their geometries.
+	auto runs = std::vector<QRect>();
+	auto current = QRect();
+	for (const auto &item : items) {
+		if (item.kind == Kind::Part) {
+			const auto part = item.part.data();
+			if (!part || part->isHidden() || part->height() <= 0) {
+				continue;
+			}
+			const auto rect = part->geometry();
+			current = current.isNull() ? rect : current.united(rect);
+		} else if (item.visible) {
+			if (!current.isNull()) {
+				runs.push_back(current);
+				current = QRect();
+			}
+		}
+	}
+	if (!current.isNull()) {
+		runs.push_back(current);
+	}
+	cards->setGeometry(QRect(QPoint(), layout->size()));
+	cards->setRuns(std::move(runs));
+	cards->lower();
 }
 
 VerticalBlocks::VerticalBlocks(not_null<VerticalLayout*> layout, Args args)
