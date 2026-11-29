@@ -79,6 +79,19 @@ constexpr auto kPage = "hmcode/index.html";
 	return real.isEmpty() ? QString() : (real + rest);
 }
 
+// The page may change files of the project, but never what git keeps for
+// itself: hooks there are run by git on their own, so a file the assistant
+// was talked into writing there would run code on the next commit.
+[[nodiscard]] bool IsGitInternal(const QString &root, const QString &path) {
+	const auto relative = QDir(root).relativeFilePath(path);
+	for (const auto &part : relative.split('/', Qt::SkipEmptyParts)) {
+		if (part.compare(u".git"_q, Qt::CaseInsensitive) == 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
 class Editor final : public base::has_weak_ptr {
 public:
 	explicit Editor(not_null<Window::SessionController*> controller);
@@ -400,7 +413,8 @@ void Editor::fileOperation(
 	if (op == u"move"_q) {
 		const auto from = resolve(message.value(u"from"_q).toString());
 		const auto to = resolve(message.value(u"to"_q).toString());
-		if (from.isEmpty() || to.isEmpty() || from == _root || to == _root) {
+		if (from.isEmpty() || to.isEmpty() || from == _root || to == _root
+			|| IsGitInternal(_root, from) || IsGitInternal(_root, to)) {
 			fail(id, u"Нет доступа к этому пути"_q);
 		} else if (QFileInfo::exists(to)) {
 			fail(id, u"Там уже есть файл с таким именем"_q);
@@ -414,6 +428,14 @@ void Editor::fileOperation(
 	const auto path = resolve(message.value(u"path"_q).toString());
 	if (path.isEmpty()) {
 		fail(id, u"Нет доступа к этому пути"_q);
+		return;
+	}
+	const auto changes = (op == u"write"_q)
+		|| (op == u"touch"_q)
+		|| (op == u"mkdir"_q)
+		|| (op == u"remove"_q);
+	if (changes && IsGitInternal(_root, path)) {
+		fail(id, u"Папку .git менять нельзя"_q);
 		return;
 	}
 	const auto info = QFileInfo(path);

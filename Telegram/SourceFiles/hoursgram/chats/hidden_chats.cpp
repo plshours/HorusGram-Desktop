@@ -141,7 +141,19 @@ void SetPassword(const QString &password) {
 [[nodiscard]] bool CheckPassword(const QString &password) {
 	Load();
 	const auto &state = Get();
-	return !state.hash.isEmpty() && (HashOf(password, state.salt) == state.hash);
+	if (state.hash.isEmpty()) {
+		return false;
+	}
+	// Compared in time that does not depend on where the hashes differ.
+	const auto hash = HashOf(password, state.salt);
+	if (hash.size() != state.hash.size()) {
+		return false;
+	}
+	auto difference = uchar(0);
+	for (auto i = 0; i != hash.size(); ++i) {
+		difference |= uchar(hash[i]) ^ uchar(state.hash[i]);
+	}
+	return (difference == 0);
 }
 
 void Refresh(not_null<PeerData*> peer) {

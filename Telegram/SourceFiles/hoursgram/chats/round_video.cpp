@@ -335,12 +335,24 @@ bool Converter::videoFrame(not_null<AVFrame*> frame) {
 	}
 
 	// First as a picture, turned the way the video is meant to be seen.
+	// The size comes from the file: a broken or hostile one may claim any,
+	// and a picture that can not be allocated has no pixels to write into.
+	constexpr auto kMaxSide = 8192;
+	if (frame->width <= 0
+		|| frame->height <= 0
+		|| frame->width > kMaxSide
+		|| frame->height > kMaxSide) {
+		return false;
+	}
 	const auto size = QSize(frame->width, frame->height);
 	_toImage = MakeSwscalePointer(frame, size, &_toImage);
 	if (!_toImage) {
 		return false;
 	}
 	auto image = QImage(size, QImage::Format_ARGB32_Premultiplied);
+	if (image.isNull()) {
+		return false;
+	}
 	uint8_t *dst[4] = { image.bits(), nullptr, nullptr, nullptr };
 	int dstStride[4] = { int(image.bytesPerLine()), 0, 0, 0 };
 	sws_scale(
@@ -359,6 +371,9 @@ bool Converter::videoFrame(not_null<AVFrame*> frame) {
 	const auto width = image.width();
 	const auto height = image.height();
 	const auto side = std::min(width, height);
+	if (side <= 0) {
+		return false;
+	}
 	const auto x = (width - side) / 2;
 	const auto y = (height - side) / 2;
 	_toYuv = MakeSwscalePointer(

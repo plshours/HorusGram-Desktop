@@ -155,17 +155,29 @@ bool Decoder::readFrame() {
 QImage Decoder::convert(int blur) {
 	const auto width = _frame->width;
 	const auto height = _frame->height;
-	if (width <= 0 || height <= 0) {
+	// The size comes from the file. An absurd one, like a picture one pixel
+	// wide and miles high, would ask for a picture that can not exist.
+	constexpr auto kMaxSide = 8192;
+	if (width <= 0
+		|| height <= 0
+		|| width > kMaxSide
+		|| height > kMaxSide) {
 		return QImage();
 	}
 	const auto target = QSize(
 		kFrameWidth,
-		std::max(1, int(int64(kFrameWidth) * height / width)));
+		std::clamp(
+			int(int64(kFrameWidth) * height / width),
+			1,
+			kFrameWidth * 4));
 	_scale = MakeSwscalePointer(_frame.get(), target, &_scale);
 	if (!_scale) {
 		return QImage();
 	}
 	auto image = QImage(target, QImage::Format_ARGB32_Premultiplied);
+	if (image.isNull()) {
+		return QImage();
+	}
 	uint8_t *dst[4] = { image.bits(), nullptr, nullptr, nullptr };
 	int dstStride[4] = { int(image.bytesPerLine()), 0, 0, 0 };
 	sws_scale(

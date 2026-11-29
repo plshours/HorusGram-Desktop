@@ -4292,10 +4292,14 @@ void FillTracks(
 			tr::hoursgram_LyricsFilter(tr::now),
 			crl::guard(raw, [=](FileDialog::OpenResult &&result) {
 				auto bytes = result.remoteContent;
+				// Lyrics are a few kilobytes: a file far bigger is not
+				// read into memory at all.
+				constexpr auto kMaxLyricsFile = qint64(1024 * 1024);
 				if (bytes.isEmpty() && !result.paths.isEmpty()) {
 					auto file = QFile(result.paths.front());
-					if (file.open(QIODevice::ReadOnly)) {
-						bytes = file.readAll();
+					if (file.size() <= kMaxLyricsFile
+						&& file.open(QIODevice::ReadOnly)) {
+						bytes = file.read(kMaxLyricsFile);
 					}
 				}
 				if (AttachLyrics(id, bytes)) {

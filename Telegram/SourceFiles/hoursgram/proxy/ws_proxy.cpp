@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "hoursgram/proxy/ws_proxy.h"
 
 #include "ayu/ayu_settings.h"
+#include "base/random.h"
 #include "core/application.h"
 #include "core/core_settings.h"
 #include "core/core_settings_proxy.h"
@@ -21,8 +22,18 @@ namespace HoursGram::Proxy {
 namespace {
 
 constexpr auto kPort = uint32(1443);
-const auto kSecret = u"a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6"_q;
-const auto kPassword = u"dda1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6"_q;
+constexpr auto kSecretBytes = 16;
+
+// The secret of the proxy is made anew on every start. A fixed one, written
+// in the source, let any program on this computer use the proxy.
+[[nodiscard]] const QString &Secret() {
+	static const auto result = [] {
+		auto bytes = QByteArray(kSecretBytes, Qt::Uninitialized);
+		base::RandomFill(bytes.data(), bytes.size());
+		return QString::fromLatin1(bytes.toHex());
+	}();
+	return result;
+}
 
 #ifdef Q_OS_WIN
 const auto kExeName = u"TgWsProxy_windows.exe"_q;
@@ -42,21 +53,40 @@ QProcess *ProcessInstance = nullptr;
 	proxy.type = MTP::ProxyData::Type::Mtproto;
 	proxy.host = u"127.0.0.1"_q;
 	proxy.port = kPort;
-	proxy.password = kPassword;
+	proxy.password = u"dd"_q + Secret();
 	return proxy;
+}
+
+// Our proxy is told by its address: the secret differs from start to start.
+[[nodiscard]] bool IsWsProxy(const MTP::ProxyData &proxy) {
+	return (proxy.type == MTP::ProxyData::Type::Mtproto)
+		&& (proxy.host == u"127.0.0.1"_q)
+		&& (proxy.port == kPort);
+}
+
+// Removes the entries left by earlier starts and returns whether one of
+// them was the proxy in use.
+bool RemoveOldEntries() {
+	auto &proxySettings = Core::App().settings().proxy();
+	const auto wasCurrent = proxySettings.isEnabled()
+		&& IsWsProxy(proxySettings.selected());
+	auto stale = std::vector<MTP::ProxyData>();
+	for (const auto &proxy : proxySettings.list()) {
+		if (IsWsProxy(proxy)) {
+			stale.push_back(proxy);
+		}
+	}
+	for (const auto &proxy : stale) {
+		[[maybe_unused]] const auto removed = proxySettings.removeFromList(
+			proxy);
+	}
+	return wasCurrent;
 }
 
 // Earlier versions switched everyone to this proxy on every start. Where it
 // is not used that leaves the client without a connection, so it is undone.
 void ForgetProxy() {
-	const auto proxy = WsProxyData();
-	auto &proxySettings = Core::App().settings().proxy();
-	if (proxySettings.indexInList(proxy) < 0) {
-		return;
-	}
-	const auto current = proxySettings.isEnabled()
-		&& (proxySettings.selected() == proxy);
-	[[maybe_unused]] const auto removed = proxySettings.removeFromList(proxy);
+	const auto current = RemoveOldEntries();
 	if (current) {
 		Core::App().setCurrentProxy(
 			MTP::ProxyData(),
@@ -66,11 +96,10 @@ void ForgetProxy() {
 }
 
 void ConfigureProxy() {
+	RemoveOldEntries();
 	const auto proxy = WsProxyData();
 	auto &proxySettings = Core::App().settings().proxy();
-	if (proxySettings.indexInList(proxy) < 0) {
-		proxySettings.addToList(proxy);
-	}
+	proxySettings.addToList(proxy);
 	Core::App().setCurrentProxy(proxy, MTP::ProxyData::Settings::Enabled);
 }
 
@@ -91,7 +120,7 @@ void StartWsProxy() {
 	const auto &proxySettings = Core::App().settings().proxy();
 	if (proxySettings.isDisabled()
 		|| (proxySettings.isEnabled()
-			&& !(proxySettings.selected() == WsProxyData()))) {
+			&& !IsWsProxy(proxySettings.selected()))) {
 		return;
 	}
 
@@ -100,7 +129,7 @@ void StartWsProxy() {
 	process->setArguments({
 		u"--host"_q, u"127.0.0.1"_q,
 		u"--port"_q, QString::number(kPort),
-		u"--secret"_q, kSecret,
+		u"--secret"_q, Secret(),
 	});
 	process->setStandardOutputFile(QProcess::nullDevice());
 	process->setStandardErrorFile(QProcess::nullDevice());
