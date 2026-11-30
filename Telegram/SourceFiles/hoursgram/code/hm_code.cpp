@@ -213,8 +213,21 @@ void Editor::createWebview() {
 	});
 	raw->setNavigationDoneHandler([=](bool success) {
 	});
-	raw->setMessageHandler([=](const QJsonDocument &message) {
-		const auto object = message.object();
+	raw->setMessageHandler([=](Webview::Message message) {
+		// Where the platform says which page sent it, only our own page
+		// may ask for files and for the key.
+		if (!message.sourceUrl.empty()
+			&& !IsOwnPage(QString::fromStdString(message.sourceUrl))) {
+			return;
+		}
+		auto error = QJsonParseError();
+		const auto document = QJsonDocument::fromJson(
+			QByteArray::fromStdString(message.text),
+			&error);
+		if (error.error != QJsonParseError::NoError) {
+			return;
+		}
+		const auto object = document.object();
 		crl::on_main(_container, [=] {
 			handle(object);
 		});

@@ -108,6 +108,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_separate_id.h"
 #include "window/window_session_controller.h"
 
+#include "styles/style_hoursgram_design.h"
 #include "styles/style_boxes.h"
 #include "styles/style_channel_earn.h" // st::channelEarnCurrencyCommonMargins
 #include "styles/style_chat_helpers.h"
@@ -2525,7 +2526,9 @@ BlockPart DetailsFiller::makeAddAsContact(not_null<UserData*> user) {
 		parent,
 		object_ptr<Ui::VerticalLayout>(parent));
 	const auto raw = wrap.data();
-	AddMainButton(
+	// HorusGram: a button with an icon, like the other actions of the
+	// profile, instead of a line of blue capitals.
+	AddActionButton(
 		raw->entity(),
 		tr::lng_info_add_as_contact(),
 		CanAddContactValue(user),
@@ -2533,8 +2536,7 @@ BlockPart DetailsFiller::makeAddAsContact(not_null<UserData*> user) {
 			controller->uiShow()->show(
 				Box(EditContactBox, controller, user));
 		},
-		nullptr,
-		nullptr);
+		&st::hoursgramInfoIconAddContact);
 	raw->toggleOn(CanAddContactValue(user));
 	return BlockPart{
 		.widget = std::move(wrap),

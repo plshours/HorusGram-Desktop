@@ -142,3 +142,4 @@ introRoundNextButton: RoundButton(introNextButton) {
 	radius: 23px;
 	textTop: 12px;
 }
+hoursgramInfoIconAddContact: icon {{ "info/info_add_member", windowBoldFg }};
