@@ -6,7 +6,9 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "window/window_peer_menu.h"
+#include "hoursgram/chats/ghost_chats.h"
 #include "hoursgram/chats/hidden_chats.h"
+#include "hoursgram/chats/status_schedule.h"
 #include "hoursgram/chats/round_video.h"
 #include "hoursgram/music/music_common.h"
 
@@ -1964,6 +1966,11 @@ void Filler::fillContextMenuActions() {
 	addToggleFolder();
 	if (!_topic && !_sublist) {
 		HoursGram::Chats::AddHideActions(_peer, _controller, _addAction);
+		HoursGram::Chats::AddGhostAction(_peer, _controller, _addAction);
+		HoursGram::Chats::AddStatusScheduleAction(
+			_peer,
+			_controller,
+			_addAction);
 	}
 	if (const auto user = _peer->asUser()) {
 		if (!user->isContact()) {

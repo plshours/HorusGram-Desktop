@@ -17,6 +17,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 // HorusGram includes
 #include "ayu/ayu_settings.h"
+#include "hoursgram/chats/ghost_chats.h"
 
 
 namespace Api {
@@ -119,7 +120,8 @@ void SendProgressManager::send(const Key &key, int progress) {
 
 	// HorusGram sendUploadProgress
 	const auto &ghost = AyuSettings::ghost(_session);
-	if (!ghost.sendUploadProgress())
+	if (!ghost.sendUploadProgress()
+		|| HoursGram::Chats::IsGhostChat(key.history->peer))
 	{
 		DEBUG_LOG(("[HorusGram] Don't send upload progress"));
 		return;

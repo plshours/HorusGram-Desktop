@@ -114,6 +114,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 // HorusGram includes
 #include "ayu/ayu_settings.h"
+#include "hoursgram/chats/ghost_chats.h"
 #include "ayu/ayu_worker.h"
 #include "ayu/utils/telegram_helpers.h"
 #include "ayu/features/forward/ayu_forward.h"
@@ -1517,7 +1518,9 @@ void ApiWrap::markContentsRead(
 			continue;
 		}
 
-		if (!ghost.sendReadMessages() && !passthrough) {
+		if ((!ghost.sendReadMessages()
+			|| HoursGram::Chats::IsGhostChat(item->history()->peer))
+			&& !passthrough) {
 			continue;
 		}
 
@@ -1550,7 +1553,9 @@ void ApiWrap::markContentsRead(not_null<HistoryItem*> item) {
 	}
 
 	const auto &ghost = AyuSettings::ghost(&session());
-	if (!ghost.sendReadMessages() && !passthrough) {
+	if ((!ghost.sendReadMessages()
+		|| HoursGram::Chats::IsGhostChat(item->history()->peer))
+		&& !passthrough) {
 		return;
 	}
 

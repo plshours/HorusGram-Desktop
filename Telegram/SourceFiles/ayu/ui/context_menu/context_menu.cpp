@@ -36,6 +36,7 @@
 #include "history/history.h"
 #include "history/history_item_components.h"
 #include "history/view/history_view_context_menu.h"
+#include "hoursgram/chats/ghost_chats.h"
 #include "history/view/history_view_element.h"
 #include "main/main_session.h"
 #include "main/session/send_as_peers.h"
@@ -977,7 +978,8 @@ void AddReadUntilAction(not_null<Ui::PopupMenu*> menu, HistoryItem *item) {
 	}
 
 	const auto &ghost = AyuSettings::ghost(&readItem->history()->session());
-	if (ghost.sendReadMessages()) {
+	if (ghost.sendReadMessages()
+		&& !HoursGram::Chats::IsGhostChat(readItem->history()->peer)) {
 		return;
 	}
 

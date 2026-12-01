@@ -125,6 +125,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtGui/QFont>
 #include <QtGui/QFontDatabase>
 #include "ayu/features/streamer_mode/streamer_mode.h"
+#include "hoursgram/chats/status_schedule.h"
 #include "hoursgram/proxy/ws_proxy.h"
 
 
@@ -378,6 +379,7 @@ void Application::run() {
 
 	refreshGlobalProxy(); // Depends on app settings being read.
 	HoursGram::Proxy::StartWsProxy();
+	HoursGram::Chats::StartStatusSchedule();
 
 	if (const auto old = Local::oldSettingsVersion(); old < AppVersion) {
 		autoRegisterUrlScheme();

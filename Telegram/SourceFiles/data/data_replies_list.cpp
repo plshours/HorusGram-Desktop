@@ -26,6 +26,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 // HorusGram includes
 #include "ayu/ayu_settings.h"
+#include "hoursgram/chats/ghost_chats.h"
 
 
 namespace Data {
@@ -976,7 +977,8 @@ void RepliesList::sendReadTillRequest() {
 	api->request(base::take(_readRequestId)).cancel();
 
 	const auto &ghost = AyuSettings::ghost(&_history->session());
-	if (!ghost.sendReadMessages()) {
+	if (!ghost.sendReadMessages()
+		|| HoursGram::Chats::IsGhostChat(_history->peer)) {
 		return;
 	}
 

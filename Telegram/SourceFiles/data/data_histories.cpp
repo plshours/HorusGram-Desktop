@@ -41,6 +41,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ayu/ayu_worker.h"
 #include "ayu/data/messages_storage.h"
 #include "ayu/utils/telegram_helpers.h"
+#include "hoursgram/chats/ghost_chats.h"
 
 
 namespace Data {
@@ -745,7 +746,11 @@ void Histories::sendReadRequests() {
 	const auto now = crl::now();
 	auto next = std::optional<crl::time>();
 	for (auto &[history, state] : _states) {
-		if (!state.willReadTill) {
+		if (HoursGram::Chats::IsGhostChat(history->peer)) {
+			DEBUG_LOG(("[HorusGram] Don't read messages in a ghost chat"));
+			state.willReadTill = 0;
+			continue;
+		} else if (!state.willReadTill) {
 			DEBUG_LOG(("Reading: skipping zero till."));
 			continue;
 		} else if (state.willReadWhen <= now) {

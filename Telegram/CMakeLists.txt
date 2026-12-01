@@ -1509,8 +1509,12 @@ PRIVATE
     hoursgram/code/hm_code.h
     hoursgram/chats/copy_media.cpp
     hoursgram/chats/copy_media.h
+    hoursgram/chats/ghost_chats.cpp
+    hoursgram/chats/ghost_chats.h
     hoursgram/chats/hidden_chats.cpp
     hoursgram/chats/hidden_chats.h
+    hoursgram/chats/status_schedule.cpp
+    hoursgram/chats/status_schedule.h
     hoursgram/chats/round_video.cpp
     hoursgram/chats/round_video.h
     hoursgram/customization/menu_attention.cpp

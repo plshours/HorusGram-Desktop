@@ -37,6 +37,7 @@
 #include "data/stickers/data_custom_emoji.h"
 #include "data/stickers/data_stickers.h"
 #include "history/history.h"
+#include "hoursgram/chats/ghost_chats.h"
 #include "history/history_item.h"
 #include "history/history_item_components.h"
 #include "history/history_unread_things.h"
@@ -448,7 +449,9 @@ void readHistory(not_null<HistoryItem*> message) {
 
 void markReadAfterAction(not_null<History*> history) {
 	const auto &ghost = AyuSettings::ghost(&history->session());
-	if (ghost.sendReadMessages() || !ghost.markReadAfterAction()) {
+	if ((ghost.sendReadMessages()
+			&& !HoursGram::Chats::IsGhostChat(history->peer))
+		|| !ghost.markReadAfterAction()) {
 		return;
 	}
 	if (const auto last = history->lastServerMessage()) {
