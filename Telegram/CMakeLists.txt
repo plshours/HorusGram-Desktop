@@ -1535,6 +1535,8 @@ PRIVATE
     hoursgram/customization/graphite_frame.h
     hoursgram/customization/profile_music_balance.cpp
     hoursgram/customization/profile_music_balance.h
+    hoursgram/customization/profile_style.cpp
+    hoursgram/customization/profile_style.h
     hoursgram/customization/video_background.cpp
     hoursgram/customization/video_background.h
     hoursgram/index/peer_index.cpp

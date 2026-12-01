@@ -125,6 +125,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 // HorusGram includes
 #include "ayu/ui/ayu_userpic.h"
+#include "hoursgram/customization/profile_style.h"
 #include "ayu/ayu_settings.h"
 #include "ayu/utils/telegram_helpers.h"
 
@@ -464,7 +465,10 @@ TopBar::TopBar(
 			? 0
 			: st::infoProfileTopBarActionButtonsHeight);
 }())
-, _title(this, nameValue(), _st.title)
+, _title(
+	this,
+	nameValue(),
+	HoursGram::Customization::ProfileTitleStyle(_peer, _st.title))
 , _starsRating((_peer->isUser() && !_savedMessages)
 	? std::make_unique<Ui::StarsRating>(
 		this,
@@ -559,6 +563,14 @@ TopBar::TopBar(
 
 	_title->setContextCopyText(tr::lng_profile_copy_fullname(tr::now));
 	_title->setSelectable(true);
+
+	// HorusGram: the frame of a profile comes with its bio.
+	_peer->session().changes().peerUpdates(
+		_peer,
+		Data::PeerUpdate::Flag::About
+	) | rpl::on_next([=] {
+		update();
+	}, lifetime());
 
 	auto badgeUpdates = rpl::producer<rpl::empty_value>();
 	if (_badge) {
@@ -3243,9 +3255,14 @@ void TopBar::paintEvent(QPaintEvent *e) {
 		paintPinnedToTopGifts(p, clipBounds, geometry);
 	}
 
-	if (clipBounds.intersects(geometry)) {
+	const auto frame = HoursGram::Customization::ProfileStyleOf(_peer).frame;
+	const auto framed = geometry.marginsAdded(
+		{ geometry.width() / 6, geometry.width() / 6,
+			geometry.width() / 6, geometry.width() / 6 });
+	if (clipBounds.intersects(frame ? framed : geometry)) {
 		paintUserpic(p, geometry);
 		paintStoryOutline(p, geometry);
+		HoursGram::Customization::PaintProfileFrame(p, geometry, frame);
 	}
 
 	paintTabSubtitle(p);

@@ -32,6 +32,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "hoursgram/code/hm_code.h"
 #include "hoursgram/chats/chat_tabs.h"
 #include "hoursgram/chats/hidden_chats.h"
+#include "hoursgram/customization/profile_style.h"
 #include "hoursgram/music/music_common.h"
 #include "hoursgram/music/music_playlists_box.h"
 #include "info/saved/info_saved_music_widget.h"
@@ -853,6 +854,14 @@ void MainMenu::setupMenu() {
 			{ &st::menuIconLock }
 		)->setClickedCallback([=] {
 			HoursGram::Chats::ShowHiddenChats(controller);
+		});
+		addAction(
+			rpl::single(HoursGram::Music::Tr(
+				"Profile look",
+				"Оформление профиля")),
+			{ &st::menuIconProfile }
+		)->setClickedCallback([=] {
+			HoursGram::Customization::ShowProfileStyleBox(controller);
 		});
 		addAction(
 			HoursGram::Chats::TabsEnabledValue(
