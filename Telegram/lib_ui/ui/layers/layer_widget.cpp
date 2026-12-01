@@ -8,6 +8,7 @@
 
 #include "ui/cached_special_layer_shadow_corners.h"
 #include "ui/layers/box_layer_widget.h"
+#include "ui/widgets/buttons.h"
 #include "ui/widgets/shadow.h"
 #include "ui/image/image_prepare.h"
 #include "ui/painter.h"
@@ -40,6 +41,12 @@ public:
 	void removeBodyCache();
 	[[nodiscard]] bool hasBodyCache() const;
 	void refreshBodyCache(QPixmap &&bodyCache);
+	[[nodiscard]] bool hasFrost() const {
+		return !_frost.isNull();
+	}
+	void setFrost(QImage frost) {
+		_frost = std::move(frost);
+	}
 	void startAnimation(Action action, crl::time duration = 0);
 	void skipAnimation(Action action, crl::time duration = 0);
 	void finishAnimating();
@@ -67,6 +74,11 @@ private:
 	int _mainMenuCacheWidth = 0;
 	QPixmap _specialLayerCache;
 	QPixmap _layerCache;
+
+	// HorusGram: with Graphite the client under the boxes is frosted glass,
+	// a blurred picture of it taken when the first box comes, instead of a
+	// flat gray veil.
+	QImage _frost;
 
 	Fn<void()> _doneCallback;
 
@@ -163,6 +175,9 @@ void LayerStackWidget::BackgroundWidget::checkIfDone() {
 	_wasAnimating = false;
 	_mainMenuCache = _specialLayerCache = _layerCache = QPixmap();
 	removeBodyCache();
+	if (!isShown()) {
+		_frost = QImage();
+	}
 	if (_doneCallback) {
 		_doneCallback();
 	}
@@ -307,6 +322,13 @@ void LayerStackWidget::BackgroundWidget::paintEvent(QPaintEvent *e) {
 		p.setOpacity((bgOpacity - overSpecialOpacity) / (1. - (overSpecialOpacity * st::layerBg->c.alphaF())));
 		p.fillRect(specialLayerBox, st::layerBg);
 		p.setOpacity(bgOpacity);
+	} else if (!_frost.isNull()) {
+		p.save();
+		p.setClipRect(bg);
+		p.setRenderHint(QPainter::SmoothPixmapTransform);
+		p.drawImage(rect(), _frost);
+		p.fillRect(bg, QColor(0, 0, 0, 72));
+		p.restore();
 	} else {
 		p.fillRect(bg, st::layerBg);
 	}
@@ -566,6 +588,23 @@ void LayerStackWidget::setCacheImages() {
 	}
 	if (isAncestorOf(window()->focusWidget())) {
 		setFocus();
+	}
+	if (Ui::HoursGramGraphite()
+		&& !_background->hasFrost()
+		&& parentWidget()
+		&& parentWidget()->width() > 0
+		&& parentWidget()->height() > 0) {
+		// The picture of the client is taken without the layers on it,
+		// a quarter of its size and blurred: the glass under the boxes.
+		hideChildren();
+		const auto parent = parentWidget();
+		auto image = Ui::GrabWidget(parent).toImage().scaled(
+			std::max(parent->width() / 4, 1),
+			std::max(parent->height() / 4, 1),
+			Qt::IgnoreAspectRatio,
+			Qt::SmoothTransformation);
+		showChildren();
+		_background->setFrost(Images::BlurLargeImage(std::move(image), 6));
 	}
 	if (_mainMenu) {
 		removeBodyCache();
