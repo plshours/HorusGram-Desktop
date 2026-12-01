@@ -32,4 +32,10 @@ void ApplyCustomPalette(bool force = false);
 // wallpaper.
 void ResetToShippedPalette();
 
+// Material You: the palette takes its tones from one color, the accent of
+// the system. The accent becomes the seed, the surfaces keep their light
+// and take a faint shade of its hue, so the whole client is of one family.
+// Returns false when the system gives no accent of its own.
+bool ApplyMaterialYou();
+
 } // namespace HoursGram::Customization

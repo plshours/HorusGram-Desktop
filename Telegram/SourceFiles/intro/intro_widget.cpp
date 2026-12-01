@@ -931,10 +931,20 @@ void Widget::updateControlsGeometry() {
 	auto nextTopTo = getStep()->contentTop() + getStep()->nextOffset();
 	auto nextTop = anim::interpolate(_nextTopFrom, nextTopTo, shown);
 	const auto shownAmount = _nextShownAnimation.value(_nextShown ? 1. : 0.);
-	const auto realNextTop = anim::interpolate(
-		nextTop + st::introNextSlide,
-		nextTop,
-		shownAmount);
+	// HorusGram: on a low window or with a large scale the card of a step
+	// may be taller than the window, and the button went below its edge,
+	// leaving only Enter to go on. It stays above the version line then.
+	const auto lowestNextTop = height()
+		- _footer->height()
+		- st::lineWidth * 6
+		- style::ConvertScale(8)
+		- _next->height();
+	const auto realNextTop = std::max(0, std::min(
+		anim::interpolate(
+			nextTop + st::introNextSlide,
+			nextTop,
+			shownAmount),
+		lowestNextTop));
 	_next->moveToLeft((width() - _next->width()) / 2, realNextTop);
 	getStep()->setShowAnimationClipping(shownAmount > 0
 		? QRect(0, 0, width(), realNextTop)

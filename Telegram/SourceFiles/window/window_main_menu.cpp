@@ -30,6 +30,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "settings/settings_common.h"
 #include "hoursgram/music/music_window.h"
 #include "hoursgram/code/hm_code.h"
+#include "hoursgram/chats/chat_tabs.h"
 #include "hoursgram/chats/hidden_chats.h"
 #include "hoursgram/music/music_common.h"
 #include "hoursgram/music/music_playlists_box.h"
@@ -852,6 +853,29 @@ void MainMenu::setupMenu() {
 			{ &st::menuIconLock }
 		)->setClickedCallback([=] {
 			HoursGram::Chats::ShowHiddenChats(controller);
+		});
+		addAction(
+			HoursGram::Chats::TabsEnabledValue(
+			) | rpl::map([](bool enabled) {
+				return enabled
+					? HoursGram::Music::Tr(
+						"Turn off chat tabs",
+						"Выключить вкладки чатов")
+					: HoursGram::Music::Tr(
+						"Chat tabs",
+						"Вкладки чатов");
+			}),
+			{ &st::menuIconChats }
+		)->setClickedCallback([=] {
+			const auto enabled = !HoursGram::Chats::TabsEnabled();
+			HoursGram::Chats::SetTabsEnabled(enabled);
+			controller->showToast(enabled
+				? HoursGram::Music::Tr(
+					"Opened chats are tabs above the window now.",
+					"Открытые чаты теперь вкладки вверху окна.")
+				: HoursGram::Music::Tr(
+					"The tabs are off.",
+					"Вкладки выключены."));
 		});
 
 		if (settings.showLReadToggleInDrawer()) {

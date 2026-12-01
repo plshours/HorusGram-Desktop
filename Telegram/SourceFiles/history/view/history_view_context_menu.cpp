@@ -73,6 +73,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 // HorusGram includes
 #include "data/data_audio_msg_id.h"
+#include "hoursgram/chats/event_cards.h"
 #include "hoursgram/music/music_window.h"
 #include "hoursgram/music/music_playlists_box.h"
 
@@ -1452,6 +1453,10 @@ void AddMessageActions(
 	if (request.item) {
 		AyuUi::AddReadUntilAction(menu, request.item);
 		AyuUi::AddBurnAction(menu, request.item);
+		HoursGram::Chats::AddEventAction(
+			menu,
+			request.item,
+			list->controller());
 	}
 }
 

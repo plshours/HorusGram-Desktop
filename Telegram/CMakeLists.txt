@@ -1503,12 +1503,16 @@ PRIVATE
     history/history_view_swipe_back_session.h
     history/history_widget.cpp
     history/history_widget.h
+    hoursgram/chats/chat_tabs.cpp
+    hoursgram/chats/chat_tabs.h
     hoursgram/chats/chats_selection.cpp
     hoursgram/chats/chats_selection.h
     hoursgram/code/hm_code.cpp
     hoursgram/code/hm_code.h
     hoursgram/chats/copy_media.cpp
     hoursgram/chats/copy_media.h
+    hoursgram/chats/event_cards.cpp
+    hoursgram/chats/event_cards.h
     hoursgram/chats/ghost_chats.cpp
     hoursgram/chats/ghost_chats.h
     hoursgram/chats/hidden_chats.cpp

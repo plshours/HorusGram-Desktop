@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "mainwindow.h"
 
+#include "hoursgram/chats/chat_tabs.h"
+
 #include "ayu/ayu_settings.h"
 #include "api/api_updates.h"
 #include "apiwrap.h"
@@ -183,6 +185,7 @@ void MainWindow::finishFirstShow() {
 
 void MainWindow::clearWidgetsHook() {
 	_mediaPreview.destroy();
+	_tabs = nullptr;
 	_main.destroy();
 	_intro.destroy();
 	if (!Core::App().passcodeLocked()) {
@@ -362,6 +365,16 @@ void MainWindow::setupMain(
 	auto created = object_ptr<MainWidget>(bodyWidget(), sessionController());
 	clearWidgets();
 	_main = std::move(created);
+	// HorusGram: the chats as tabs of a browser, in the primary window.
+	if (isPrimary()) {
+		_tabs = base::make_unique_q<HoursGram::Chats::TabsBar>(
+			bodyWidget(),
+			_main.data(),
+			sessionController());
+		_tabs->wantedChanges() | rpl::on_next([=] {
+			updateControlsGeometry();
+		}, _tabs->lifetime());
+	}
 	updateControlsGeometry();
 	Ui::SendPendingMoveResizeEvents(_main);
 	_main->controller()->showByInitialId(
@@ -833,12 +846,25 @@ void MainWindow::updateControlsGeometry() {
 			mainWidth -= skip;
 		}
 	}
+	auto mainTop = 0;
+	if (_tabs) {
+		const auto wanted = _main && _tabs->wanted();
+		if (wanted) {
+			mainTop = HoursGram::Chats::TabsHeight();
+			_tabs->setGeometry(
+				body.x() + mainLeft,
+				body.y(),
+				mainWidth,
+				mainTop);
+		}
+		_tabs->setVisible(wanted);
+	}
 	if (_main) {
 		_main->setGeometry({
 			body.x() + mainLeft,
-			body.y(),
+			body.y() + mainTop,
 			mainWidth,
-			body.height() });
+			body.height() - mainTop });
 	}
 	if (_intro) _intro->setGeometry(body);
 	if (_layer) _layer->setGeometry(body);

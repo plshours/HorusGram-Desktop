@@ -16,6 +16,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include <QtCore/QFile>
 #include <QtCore/QRegularExpression>
+#include <QtGui/QGuiApplication>
+#include <QtGui/QPalette>
 
 namespace HoursGram::Customization {
 namespace {
@@ -193,6 +195,64 @@ void ResetToShippedPalette() {
 		return;
 	}
 	ApplyWith(base::flat_map<QString, QString>());
+}
+
+bool ApplyMaterialYou() {
+	auto &settings = AyuSettings::getInstance();
+	if (settings.clientTheme() < 1) {
+		return false;
+	}
+	const auto palette = QGuiApplication::palette();
+	auto seed = palette.color(QPalette::Accent);
+	if (!seed.isValid() || seed.alpha() == 0) {
+		seed = palette.color(QPalette::Highlight);
+	}
+	if (!seed.isValid()) {
+		return false;
+	}
+	auto hue = 0.f, saturation = 0.f, lightness = 0.f;
+	seed.getHslF(&hue, &saturation, &lightness);
+	if (hue < 0.f) {
+		// A gray accent: Material keeps the tones neutral then.
+		hue = 0.f;
+		saturation = 0.f;
+	}
+	const auto hex = [](const QColor &color) {
+		return color.name(QColor::HexRgb).mid(1).toUpper();
+	};
+	for (const auto &slot : PaletteSlots()) {
+		const auto base = QColor(u"#"_q + slot.base);
+		auto baseHue = 0.f, baseSaturation = 0.f, baseLightness = 0.f;
+		base.getHslF(&baseHue, &baseSaturation, &baseLightness);
+		const auto dark = (baseLightness < 0.5f);
+		const auto role = slot.id.mid(slot.id.lastIndexOf('/') + 1);
+		auto color = QColor();
+		if (role == u"accent"_q) {
+			color = QColor::fromHslF(
+				hue,
+				std::clamp(saturation, 0.f, 0.85f),
+				dark
+					? std::clamp(lightness, 0.55f, 0.66f)
+					: std::clamp(lightness, 0.38f, 0.48f));
+		} else if (role == u"accentLight"_q) {
+			color = QColor::fromHslF(
+				hue,
+				std::clamp(saturation, 0.f, 0.8f),
+				dark
+					? std::clamp(lightness + 0.14f, 0.68f, 0.8f)
+					: std::clamp(lightness + 0.1f, 0.5f, 0.6f));
+		} else {
+			// The surfaces: their own light, the hue of the seed.
+			const auto tone = (role == u"subtitle"_q) ? 0.14f : 0.11f;
+			color = QColor::fromHslF(
+				hue,
+				std::min(saturation, dark ? tone : tone * 0.6f),
+				baseLightness);
+		}
+		settings.setPaletteOverride(slot.id, hex(color));
+	}
+	ApplyCustomPalette(true);
+	return true;
 }
 
 } // namespace HoursGram::Customization

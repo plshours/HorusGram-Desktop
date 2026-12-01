@@ -206,7 +206,7 @@ hoursgramMusicSearch: InputField(defaultInputField) {
 
 hoursgramMusicNavPadding: margins(10px, 10px, 10px, 10px);
 hoursgramMusicNavHeight: 42px;
-hoursgramMusicNavRadius: 13px;
+hoursgramMusicNavRadius: 12px;
 hoursgramMusicNavIconLeft: 12px;
 hoursgramMusicNavTextLeft: 46px;
 hoursgramMusicNavFont: font(14px semibold);
@@ -237,7 +237,7 @@ hoursgramMusicNavAdd: IconButton {
 	}
 }
 
-hoursgramMusicPagePadding: margins(28px, 22px, 28px, 28px);
+hoursgramMusicPagePadding: margins(20px, 20px, 20px, 20px);
 hoursgramMusicPageTitle: font(26px semibold);
 hoursgramMusicPageTitleHeight: 36px;
 hoursgramMusicPageAbout: font(13px);
@@ -247,7 +247,7 @@ hoursgramMusicSectionTitle: font(18px semibold);
 hoursgramMusicSectionTitleHeight: 34px;
 hoursgramMusicHeaderButtonsSkip: 16px;
 hoursgramMusicHeroHeight: 168px;
-hoursgramMusicHeroRadius: 26px;
+hoursgramMusicHeroRadius: 18px;
 hoursgramMusicHeroPadding: margins(28px, 26px, 28px, 24px);
 hoursgramMusicHeroTitle: font(30px semibold);
 hoursgramMusicHeroAbout: font(14px);

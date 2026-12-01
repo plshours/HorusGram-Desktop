@@ -152,6 +152,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ayu/features/filters/filters_cache_controller.h"
 #include "ayu/ui/context_menu/context_menu.h"
 #include "hoursgram/chats/copy_media.h"
+#include "hoursgram/chats/event_cards.h"
 #include "hoursgram/music/music_common.h"
 #include "ayu/ui/settings/filters/edit_filter.h"
 #include "ayu/utils/telegram_helpers.h"
@@ -3519,6 +3520,7 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 
 		AyuUi::AddReadUntilAction(_menu, item);
 		AyuUi::AddBurnAction(_menu, item);
+		HoursGram::Chats::AddEventAction(_menu, item, _controller);
 	};
 
 	// HoursGram: the photos and files of the message, or of every selected

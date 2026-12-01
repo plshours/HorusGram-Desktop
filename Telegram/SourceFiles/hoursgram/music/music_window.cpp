@@ -73,6 +73,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include <QtCore/QFile>
 #include <QtCore/QLocale>
+#include <QtCore/QPointer>
 #include <QtGui/QCursor>
 #include <QtGui/QLinearGradient>
 #include <QtGui/QPainterPath>
@@ -213,12 +214,66 @@ void SetTintFrom(const QImage &image) {
 	return Ui::HoursGramGraphite();
 }
 
+// The page behind the music is blurred only a little, so it does not look
+// like soap; the panels of glass blur what lies under them much stronger,
+// the way real frosted glass does. This is that stronger picture, of the
+// size of the host scaled down, and the veil the host lays over it.
+struct Frost {
+	QPointer<QWidget> host;
+	QImage image;
+	int veil = 0;
+};
+
+[[nodiscard]] Frost &GlassFrost() {
+	static auto result = Frost();
+	return result;
+}
+
+// Draws the part of the frost that lies under the rectangle, when the
+// painter paints a widget inside the host.
+void PaintFrost(QPainter &p, const QRectF &rect, float64 radius) {
+	const auto &frost = GlassFrost();
+	const auto host = frost.host.data();
+	const auto widget = dynamic_cast<QWidget*>(p.device());
+	if (!host
+		|| !widget
+		|| frost.image.isNull()
+		|| host->width() <= 0
+		|| host->height() <= 0
+		|| (widget != host && !host->isAncestorOf(widget))) {
+		return;
+	}
+	const auto offset = QPointF(widget->mapTo(host, QPoint()));
+	const auto scaleX = frost.image.width() / float64(host->width());
+	const auto scaleY = frost.image.height() / float64(host->height());
+	const auto where = rect.translated(offset);
+	const auto source = QRectF(
+		where.x() * scaleX,
+		where.y() * scaleY,
+		where.width() * scaleX,
+		where.height() * scaleY);
+	auto path = QPainterPath();
+	path.addRoundedRect(rect, radius, radius);
+	p.save();
+	p.setClipPath(path, Qt::IntersectClip);
+	p.setRenderHint(QPainter::SmoothPixmapTransform);
+	p.drawImage(rect, frost.image, source);
+	p.fillRect(rect, QColor(8, 8, 10, frost.veil));
+	auto tint = Tint().shown;
+	if (tint.alpha() > 0) {
+		tint.setAlpha(36);
+		p.fillRect(rect, tint);
+	}
+	p.restore();
+}
+
 void PaintGlass(
 		QPainter &p,
 		QRectF rect,
 		float64 radius,
 		float64 strength = 1.) {
 	auto hq = PainterHighQualityEnabler(p);
+	PaintFrost(p, rect, radius);
 	p.setPen(Qt::NoPen);
 	p.setBrush(QColor(255, 255, 255, int(16 * strength)));
 	p.drawRoundedRect(rect, radius, radius);
@@ -4420,6 +4475,10 @@ void MusicWindow::setupHost() {
 	const auto backdrop = host->lifetime().make_state<Backdrop>();
 	const auto grab = [=] {
 		backdrop->blurred = QImage();
+		auto &frost = GlassFrost();
+		frost.host = host;
+		frost.image = QImage();
+		frost.veil = 120;
 		if (!Glass() || HoursGram::Customization::HasVideoBackground()) {
 			return;
 		}
@@ -4427,13 +4486,21 @@ void MusicWindow::setupHost() {
 		if (source->width() <= 0 || source->height() <= 0) {
 			return;
 		}
-		const auto factor = 4;
+		// The page: half the size and a light blur, the chats behind are
+		// still guessed. The panels: a quarter of that and a strong blur.
+		const auto factor = 2;
 		auto image = Ui::GrabWidget(source).toImage().scaled(
 			std::max(source->width() / factor, 1),
 			std::max(source->height() / factor, 1),
 			Qt::IgnoreAspectRatio,
 			Qt::SmoothTransformation);
-		backdrop->blurred = Images::BlurLargeImage(std::move(image), 12);
+		auto small = image.scaled(
+			std::max(image.width() / 4, 1),
+			std::max(image.height() / 4, 1),
+			Qt::IgnoreAspectRatio,
+			Qt::SmoothTransformation);
+		backdrop->blurred = Images::BlurLargeImage(std::move(image), 4);
+		frost.image = Images::BlurLargeImage(std::move(small), 6);
 		host->update();
 	};
 	backdrop->regrab.setCallback(grab);
@@ -4474,6 +4541,7 @@ void MusicWindow::setupHost() {
 			}
 		}
 		// A dark veil keeps the text readable, the cover adds its color.
+		GlassFrost().veil = painted ? 90 : 120;
 		p.fillRect(clip, QColor(8, 8, 10, painted ? 90 : 120));
 		auto tint = Tint().shown;
 		if (tint.alpha() > 0) {
@@ -4585,6 +4653,20 @@ void MusicWindow::setupBody() {
 		st::defaultScrollArea);
 	_menu = sideScroll->setOwnedWidget(
 		object_ptr<SideMenu>(sideScroll, _session)).data();
+	// With Graphite the pages lie on a panel of glass as well, so the side,
+	// the pages and the player are three panels with the same gaps between
+	// them and the same corners, and the content of each keeps the same
+	// distance from its edges.
+	const auto pagesGlass = Ui::CreateChild<Ui::RpWidget>(body);
+	pagesGlass->setAttribute(Qt::WA_TransparentForMouseEvents);
+	pagesGlass->paintRequest() | rpl::on_next([=] {
+		if (!Glass()) {
+			return;
+		}
+		auto p = QPainter(pagesGlass);
+		PaintGlass(p, pagesGlass->rect(), st::hoursgramMusicCardRadius);
+	}, pagesGlass->lifetime());
+	pagesGlass->show();
 	_pages = Ui::CreateChild<PageStack>(body);
 	_bar = Ui::CreateChild<PlayerBar>(body);
 	_side->show();
@@ -4626,6 +4708,7 @@ void MusicWindow::setupBody() {
 			top,
 			size.width() - sideWidth - gap * 3,
 			bottom - top - gap);
+		pagesGlass->setGeometry(_pages->geometry());
 		_bar->setGeometry(gap, bottom, size.width() - gap * 2, barHeight);
 	}, body->lifetime());
 

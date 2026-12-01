@@ -113,6 +113,24 @@ void BuildPalette(SectionBuilder &builder) {
 	}
 
 	builder.addButton({
+		.id = u"hoursgram/materialYou"_q,
+		.title = rpl::single(HoursGram::Music::Tr(
+			"Material You: colors of the system",
+			"Material You: цвета системы")),
+		.st = &st::settingsButtonNoIcon,
+		.onClick = [=] {
+			const auto done = HoursGram::Customization::ApplyMaterialYou();
+			controller->showToast(done
+				? HoursGram::Music::Tr(
+					"The palette is built from the accent of the system.",
+					"Палитра собрана из акцентного цвета системы.")
+				: HoursGram::Music::Tr(
+					"The system gives no accent color.",
+					"Система не даёт акцентного цвета."));
+		},
+	});
+
+	builder.addButton({
 		.id = u"hoursgram/colorReset"_q,
 		.title = tr::hoursgram_ColorReset(),
 		.st = &st::settingsButtonNoIcon,
