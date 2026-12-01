@@ -355,7 +355,7 @@ void PaintProfileFrame(QPainter &p, const QRect &userpic, int frame) {
 	}
 	auto hq = PainterHighQualityEnabler(p);
 	const auto line = std::max(Px(3) * userpic.width() / Px(100), Px(2));
-	const auto gap = line * 2;
+	const auto gap = float64(line * 2);
 	const auto outer = QRectF(userpic).marginsAdded(
 		{ gap, gap, gap, gap });
 	auto gradient = QConicalGradient(outer.center(), 90.);
