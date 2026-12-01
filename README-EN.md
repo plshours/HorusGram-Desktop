@@ -48,7 +48,9 @@ HorusGram is a native desktop Telegram client written in C++/Qt. It works with y
 - Graphite interface with rounded surfaces and the Montserrat font
 - A dedicated **Customization** section in settings: palette, look, a macOS-style theme
 - A video as the chat background, blurred and darkened
-- Frosted glass behind the media viewer
+- Frosted glass behind the media viewer, the boxes and the side menu
+- **Material You**: a palette from the accent color of the system in one click
+- **Profile look**: an avatar frame and a name font that everyone with HorusGram sees
 - Custom cursor
 
 ### 💬 Chats
@@ -56,6 +58,10 @@ HorusGram is a native desktop Telegram client written in C++/Qt. It works with y
 - Send any video as a round video message
 - Copy photos and files from messages to the clipboard and paste them as an album
 - Select several chats at once
+- **Browser-like tabs** above the window: pin the chats you need and switch in one click
+- **Ghost mode for chosen chats**: no "read" and "typing…" only where you want it
+- **Last seen schedule** per chat: 9 to 18 for some, around the clock for others
+- **Event cards**: "let's call on Friday at 7 pm" becomes a reminder for both sides and an entry in the system calendar
 
 ### 💎 Everything from the latest Telegram
 - Based on Telegram Desktop **7.4.7**
