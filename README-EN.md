@@ -50,7 +50,7 @@ HorusGram is a native desktop Telegram client written in C++/Qt. It works with y
 - A video as the chat background, blurred and darkened
 - Frosted glass behind the media viewer, the boxes and the side menu
 - **Material You**: a palette from the accent color of the system in one click
-- **Profile look**: an avatar frame and a name font that everyone with HorusGram sees
+- **Profile look**: your own avatar frame, name font and a photo or video banner that everyone with HorusGram sees
 - Custom cursor
 
 ### 💬 Chats
