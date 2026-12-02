@@ -12,6 +12,7 @@
 #include "main/main_session.h"
 #include "settings.h"
 #include "ui/painter.h"
+#include "ui/ui_utility.h"
 #include "ui/userpic_view.h"
 #include "ui/widgets/popup_menu.h"
 #include "window/window_session_controller.h"
@@ -107,6 +108,65 @@ void Save() {
 [[nodiscard]] int Px(int value) {
 	return style::ConvertScale(value);
 }
+
+constexpr auto kSwitchDuration = crl::time(240);
+constexpr auto kPillDuration = crl::time(260);
+
+// Lies over the chat while a tab is switched: the chat that was slides a
+// little away and fades, the new one comes in from the side of its tab.
+class SwitchOverlay final : public Ui::RpWidget {
+public:
+	SwitchOverlay(
+		QWidget *parent,
+		not_null<QWidget*> main,
+		QPixmap was,
+		bool toRight)
+	: RpWidget(parent)
+	, _main(main)
+	, _was(std::move(was))
+	, _toRight(toRight) {
+		setAttribute(Qt::WA_TransparentForMouseEvents);
+		setGeometry(main->geometry());
+		show();
+		raise();
+	}
+
+	void start() {
+		Ui::SendPendingMoveResizeEvents(_main);
+		setGeometry(_main->geometry());
+		_now = Ui::GrabWidget(_main);
+		_animation.start([=] {
+			update();
+			if (!_animation.animating()) {
+				deleteLater();
+			}
+		}, 0., 1., kSwitchDuration, anim::easeOutCubic);
+		update();
+	}
+
+protected:
+	void paintEvent(QPaintEvent *e) override {
+		auto p = QPainter(this);
+		const auto progress = _animation.value(_now.isNull() ? 0. : 1.);
+		const auto shift = width() / 10;
+		const auto direction = _toRight ? 1 : -1;
+		p.fillRect(e->rect(), st::windowBg);
+		p.setOpacity(1. - progress);
+		p.drawPixmap(-direction * int(shift * progress), 0, _was);
+		if (!_now.isNull()) {
+			p.setOpacity(progress);
+			p.drawPixmap(direction * int(shift * (1. - progress)), 0, _now);
+		}
+	}
+
+private:
+	const not_null<QWidget*> _main;
+	const QPixmap _was;
+	QPixmap _now;
+	const bool _toRight = false;
+	Ui::Animations::Simple _animation;
+
+};
 
 } // namespace
 
@@ -239,6 +299,7 @@ void TabsBar::save() {
 }
 
 void TabsBar::opened(not_null<PeerData*> peer) {
+	const auto pillWas = (_active != peer) ? pillRect() : QRect();
 	_active = peer;
 	auto used = uint64(0);
 	for (const auto &tab : _tabs) {
@@ -266,6 +327,7 @@ void TabsBar::opened(not_null<PeerData*> peer) {
 		}
 		save();
 	}
+	startPillAnimation(pillWas);
 	layoutTabs();
 	// Keeps the active tab in sight.
 	const auto j = ranges::find(_tabs, peer, &Tab::peer);
@@ -290,9 +352,27 @@ void TabsBar::activate(int index) {
 	if (peer == _active) {
 		return;
 	}
+	const auto was = int(ranges::find(_tabs, _active, [](const Tab &tab) {
+		return tab.peer.get();
+	}) - begin(_tabs));
+	const auto smooth = !_main->isHidden()
+		&& _main->width() > 0
+		&& _main->height() > 0;
+	const auto overlay = smooth
+		? Ui::CreateChild<SwitchOverlay>(
+			_main->parentWidget(),
+			_main,
+			Ui::GrabWidget(_main),
+			(index > was))
+		: nullptr;
 	_controller->showPeerHistory(
 		peer,
-		Window::SectionShow::Way::ClearStack);
+		Window::SectionShow(
+			Window::SectionShow::Way::ClearStack,
+			anim::type::instant));
+	if (overlay) {
+		overlay->start();
+	}
 }
 
 void TabsBar::close(int index) {
@@ -390,6 +470,49 @@ QRect TabsBar::closeRect(int index) const {
 		size);
 }
 
+QRect TabsBar::tabShape(int index) const {
+	const auto &tab = _tabs[index];
+	const auto top = Px(4);
+	const auto radius = Px(10);
+	return QRect(tab.left, top, tab.width, height() - top + radius);
+}
+
+QRect TabsBar::pillRect() const {
+	const auto i = ranges::find(_tabs, _active, [](const Tab &tab) {
+		return tab.peer.get();
+	});
+	if (i == end(_tabs)) {
+		return QRect();
+	}
+	const auto target = tabShape(int(i - begin(_tabs)));
+	const auto progress = _pillAnimation.value(1.);
+	if (progress >= 1. || _pillFrom.isEmpty()) {
+		return target;
+	}
+	const auto mix = [&](int from, int to) {
+		return anim::interpolate(from, to, progress);
+	};
+	return QRect(
+		mix(_pillFrom.x(), target.x()),
+		target.y(),
+		mix(_pillFrom.width(), target.width()),
+		target.height());
+}
+
+void TabsBar::startPillAnimation(QRect from) {
+	_pillFrom = from;
+	if (from.isEmpty()) {
+		return;
+	}
+	_pillAnimation.stop();
+	_pillAnimation.start(
+		[=] { update(); },
+		0.,
+		1.,
+		kPillDuration,
+		anim::easeOutCubic);
+}
+
 bool TabsBar::overClose(int index, QPoint point) const {
 	return (index >= 0)
 		&& (index < int(_tabs.size()))
@@ -418,6 +541,11 @@ void TabsBar::paintEvent(QPaintEvent *e) {
 			style::al_left);
 		return;
 	}
+	if (const auto pill = pillRect(); !pill.isEmpty()) {
+		p.setPen(Qt::NoPen);
+		p.setBrush(st::windowBg);
+		p.drawRoundedRect(pill, radius, radius);
+	}
 	for (auto i = 0; i != int(_tabs.size()); ++i) {
 		auto &tab = _tabs[i];
 		if (tab.left + tab.width < 0 || tab.left > width()) {
@@ -425,16 +553,11 @@ void TabsBar::paintEvent(QPaintEvent *e) {
 		}
 		const auto active = (tab.peer == _active);
 		const auto over = (i == _over);
-		const auto shape = QRect(
-			tab.left,
-			top,
-			tab.width,
-			height() - top + radius);
-		if (active || over) {
+		if (over && !active) {
 			p.setPen(Qt::NoPen);
 			p.setBrush(st::windowBg);
-			p.setOpacity(active ? 1. : 0.55);
-			p.drawRoundedRect(shape, radius, radius);
+			p.setOpacity(0.55);
+			p.drawRoundedRect(tabShape(i), radius, radius);
 			p.setOpacity(1.);
 		}
 		const auto y = top + (height() - top - userpic) / 2;

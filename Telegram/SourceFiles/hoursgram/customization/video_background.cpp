@@ -594,4 +594,91 @@ void SetIntroMediaDim(int value) {
 	Player::Intro().setDim(value);
 }
 
+class MediaLoop::Private final {
+public:
+	explicit Private(QString path);
+
+	[[nodiscard]] bool valid() const {
+		return _decoder != nullptr;
+	}
+	[[nodiscard]] const QImage &frame() const {
+		return _frame;
+	}
+	[[nodiscard]] rpl::producer<> updates() const {
+		return _updates.events();
+	}
+
+private:
+	void tick();
+
+	std::shared_ptr<Decoder> _decoder;
+	QImage _frame;
+	base::Timer _timer;
+	bool _decoding = false;
+	rpl::event_stream<> _updates;
+	// Frames decoded after the loop is gone are dropped.
+	std::shared_ptr<bool> _alive = std::make_shared<bool>(true);
+
+};
+
+MediaLoop::Private::Private(QString path)
+: _timer([=] { tick(); }) {
+	auto decoder = std::make_shared<Decoder>(std::move(path));
+	if (!decoder->open()) {
+		return;
+	}
+	_decoder = std::move(decoder);
+	if (!_decoder->still()) {
+		_timer.callEach(_decoder->frameDuration());
+	}
+	tick();
+}
+
+void MediaLoop::Private::tick() {
+	if (!_decoder || _decoding) {
+		return;
+	} else if (_decoder->still() && !_frame.isNull()) {
+		return;
+	} else if (!_frame.isNull()
+		&& QGuiApplication::applicationState() != Qt::ApplicationActive) {
+		return;
+	}
+	_decoding = true;
+	const auto decoder = _decoder;
+	const auto alive = std::weak_ptr<bool>(_alive);
+	const auto that = this;
+	crl::async([=] {
+		auto frame = decoder->next(0);
+		crl::on_main([=, frame = std::move(frame)] {
+			if (!alive.lock()) {
+				return;
+			}
+			that->_decoding = false;
+			if (frame.isNull()) {
+				return;
+			}
+			that->_frame = frame;
+			that->_updates.fire({});
+		});
+	});
+}
+
+MediaLoop::MediaLoop(QString path)
+: _private(std::make_unique<Private>(std::move(path))) {
+}
+
+MediaLoop::~MediaLoop() = default;
+
+bool MediaLoop::valid() const {
+	return _private->valid();
+}
+
+const QImage &MediaLoop::frame() const {
+	return _private->frame();
+}
+
+rpl::producer<> MediaLoop::updates() const {
+	return _private->updates();
+}
+
 } // namespace HoursGram::Customization

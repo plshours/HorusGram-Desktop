@@ -56,4 +56,21 @@ bool SetIntroMedia(const QString &suffix, const QByteArray &bytes);
 void SetIntroMediaBlur(int value);
 void SetIntroMediaDim(int value);
 
+// A file of this computer, a video or a picture, played without sound over
+// and over, a small picture at a time. The banners of profiles use it.
+class MediaLoop final {
+public:
+	explicit MediaLoop(QString path);
+	~MediaLoop();
+
+	[[nodiscard]] bool valid() const;
+	[[nodiscard]] const QImage &frame() const;
+	[[nodiscard]] rpl::producer<> updates() const;
+
+private:
+	class Private;
+	const std::unique_ptr<Private> _private;
+
+};
+
 } // namespace HoursGram::Customization

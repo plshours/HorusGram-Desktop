@@ -17,6 +17,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/rp_widget.h"
 #include "ui/userpic_view.h"
 
+namespace HoursGram::Customization {
+class ProfileBanner;
+} // namespace HoursGram::Customization
+
 namespace Api {
 class Boosts;
 } // namespace Api
@@ -300,6 +304,8 @@ private:
 	uint64 _badgeCollectibleId = 0;
 
 	object_ptr<Ui::MarqueeLabel> _title;
+	std::unique_ptr<HoursGram::Customization::ProfileBanner> _hgBanner;
+	bool _hgBannerShown = false;
 	std::unique_ptr<Ui::StarsRating> _starsRating;
 	std::unique_ptr<Ui::AnimatedString> _tabSubtitle;
 	QString _tabSubtitleText;

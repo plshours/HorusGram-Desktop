@@ -564,13 +564,27 @@ TopBar::TopBar(
 	_title->setContextCopyText(tr::lng_profile_copy_fullname(tr::now));
 	_title->setSelectable(true);
 
-	// HorusGram: the frame of a profile comes with its bio.
+	// HorusGram: the frame of a profile comes with its bio, and so does
+	// the banner, a post of the personal channel.
 	_peer->session().changes().peerUpdates(
 		_peer,
 		Data::PeerUpdate::Flag::About
 	) | rpl::on_next([=] {
 		update();
 	}, lifetime());
+	if (const auto user = _peer->asUser()) {
+		_hgBanner = std::make_unique<HoursGram::Customization::ProfileBanner>(
+			user);
+		_hgBanner->updates() | rpl::on_next([=] {
+			const auto shown = !_hgBanner->frame().isNull();
+			if (shown && !_hgBannerShown) {
+				// Light text over the picture.
+				adjustColors(QColor(16, 16, 16));
+			}
+			_hgBannerShown = shown;
+			update();
+		}, lifetime());
+	}
 
 	auto badgeUpdates = rpl::producer<rpl::empty_value>();
 	if (_badge) {
@@ -3246,6 +3260,13 @@ void TopBar::paintEvent(QPaintEvent *e) {
 			p.drawImage(x, y, _cachedGradient);
 		}
 	}
+	if (_hgBanner && !_hgBanner->frame().isNull()) {
+		HoursGram::Customization::PaintProfileBanner(
+			p,
+			rect(),
+			_hgBanner->frame(),
+			st::boxRadius);
+	}
 	if (_patternEmoji && _patternEmoji->ready()) {
 		paintAnimatedPattern(p, clipBounds, geometry);
 	}
@@ -3255,14 +3276,15 @@ void TopBar::paintEvent(QPaintEvent *e) {
 		paintPinnedToTopGifts(p, clipBounds, geometry);
 	}
 
-	const auto frame = HoursGram::Customization::ProfileStyleOf(_peer).frame;
+	const auto hgStyle = HoursGram::Customization::ProfileStyleOf(_peer);
+	const auto frame = hgStyle.frame;
 	const auto framed = geometry.marginsAdded(
 		{ geometry.width() / 6, geometry.width() / 6,
 			geometry.width() / 6, geometry.width() / 6 });
 	if (clipBounds.intersects(frame ? framed : geometry)) {
 		paintUserpic(p, geometry);
 		paintStoryOutline(p, geometry);
-		HoursGram::Customization::PaintProfileFrame(p, geometry, frame);
+		HoursGram::Customization::PaintProfileFrame(p, geometry, hgStyle);
 	}
 
 	paintTabSubtitle(p);

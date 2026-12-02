@@ -5,6 +5,7 @@
 #pragma once
 
 #include "base/unique_qptr.h"
+#include "ui/effects/animations.h"
 #include "ui/rp_widget.h"
 
 class PeerData;
@@ -64,6 +65,9 @@ private:
 	[[nodiscard]] int tabAt(QPoint point) const;
 	[[nodiscard]] bool overClose(int index, QPoint point) const;
 	[[nodiscard]] QRect closeRect(int index) const;
+	[[nodiscard]] QRect tabShape(int index) const;
+	[[nodiscard]] QRect pillRect() const;
+	void startPillAnimation(QRect from);
 
 	const not_null<QWidget*> _main;
 	const not_null<Window::SessionController*> _controller;
@@ -75,6 +79,11 @@ private:
 	int _scroll = 0;
 	rpl::event_stream<> _wantedChanges;
 	base::unique_qptr<Ui::PopupMenu> _menu;
+	// The pill of the active tab moves to the tab chosen.
+	Ui::Animations::Simple _pillAnimation;
+	QRect _pillFrom;
+
+
 
 };
 
