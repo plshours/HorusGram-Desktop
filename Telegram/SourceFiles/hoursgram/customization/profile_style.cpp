@@ -39,7 +39,9 @@
 
 #include <QtCore/QDir>
 #include <QtCore/QFile>
+#include <QtCore/QFileInfo>
 #include <QtCore/QRegularExpression>
+#include <QtCore/QSaveFile>
 #include <QtGui/QConicalGradient>
 #include <QtGui/QFontDatabase>
 #include <QtGui/QLinearGradient>
@@ -164,8 +166,11 @@ const auto kFonts = std::array<Font, 17>{ {
 }
 
 [[nodiscard]] ProfileStyle DecodeV2(const QString &about, int mark) {
+	constexpr auto kMaxNibbles = 64;
 	auto nibbles = std::vector<int>();
-	for (auto i = mark + 1; i < about.size(); ++i) {
+	for (auto i = mark + 1;
+			i < about.size() && int(nibbles.size()) < kMaxNibbles;
+			++i) {
 		const auto ch = about[i].unicode();
 		if (!IsNibble(ch)) {
 			break;
@@ -854,11 +859,26 @@ void ProfileBanner::check() {
 		QDir().mkpath(folder);
 		path = folder + QString::number(document->id) + u".mp4"_q;
 		if (!QFile::exists(path)) {
-			auto file = QFile(path);
-			if (!file.open(QIODevice::WriteOnly)) {
+			auto file = QSaveFile(path);
+			if (!file.open(QIODevice::WriteOnly)
+				|| file.write(bytes) != bytes.size()
+				|| !file.commit()) {
 				return;
 			}
-			file.write(bytes);
+			// Keep the banner cache bounded on disk.
+			constexpr auto kMaxBannerCacheBytes = qint64(256) * 1024 * 1024;
+			const auto entries = QDir(folder).entryInfoList(
+				{ u"*.mp4"_q },
+				QDir::Files,
+				QDir::Time);
+			auto total = qint64(0);
+			for (const auto &info : entries) {
+				total += info.size();
+				if (total > kMaxBannerCacheBytes
+					&& info.absoluteFilePath() != path) {
+					QFile::remove(info.absoluteFilePath());
+				}
+			}
 		}
 	}
 	_document = nullptr;

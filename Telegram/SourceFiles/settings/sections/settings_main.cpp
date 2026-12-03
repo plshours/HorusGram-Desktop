@@ -481,10 +481,12 @@ void BuildGraphiteSectionButtons(SectionBuilder &builder) {
 		.keywords = { u"theme"_q, u"graphite"_q },
 	});
 	builder.addSectionButton({
-		.title = HoursGramLabel(u"Fonts and scale"_q, u"Шрифты и масштаб"_q),
+		.title = HoursGramLabel(
+			u"HorusGram design settings"_q,
+			u"Настройки дизайна HorusGram"_q),
 		.targetSection = AyuCustomization::Id(),
 		.icon = HoursGramIcon(st::hoursgramIconAdvanced),
-		.keywords = { u"fonts"_q, u"palette"_q },
+		.keywords = { u"fonts"_q, u"palette"_q, u"design"_q, u"horusgram"_q },
 	});
 
 	addGroup(u"Device"_q, u"Устройство"_q);

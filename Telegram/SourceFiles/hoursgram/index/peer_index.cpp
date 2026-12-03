@@ -218,8 +218,16 @@ void Refresh() {
 	auto request = QNetworkRequest(QUrl(source + u"/api/scam.txt"_q));
 	request.setAttribute(
 		QNetworkRequest::RedirectPolicyAttribute,
-		QNetworkRequest::NoLessSafeRedirectPolicy);
+		QNetworkRequest::ManualRedirectPolicy);
+	request.setTransferTimeout(15000);
 	const auto reply = manager->get(request);
+	reply->setReadBufferSize(kMaxResponseSize + 1);
+	QObject::connect(reply, &QNetworkReply::downloadProgress, reply,
+		[=](qint64 received, qint64 total) {
+			if (received > kMaxResponseSize || total > kMaxResponseSize) {
+				reply->abort();
+			}
+		});
 	QObject::connect(reply, &QNetworkReply::finished, manager, [=] {
 		reply->deleteLater();
 		if (reply->error() != QNetworkReply::NoError) {

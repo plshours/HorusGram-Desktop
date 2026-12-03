@@ -23,6 +23,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "logs.h"
 
+#include <zlib.h>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -39,16 +41,31 @@ QNetworkAccessManager &Net() {
 
 constexpr auto kMaxTextBytes = 4 * 1024 * 1024;     // json/html-ответы источников
 
-// Разрешаем только https на известных хостах: ответы API не должны уводить загрузку
-// на file:// или чужой сервер. mzstatic.com и dzcdn.net — каталоги обложек iTunes и Deezer.
+// Разрешаем только https на известных хостах: ответы API и редиректы не должны
+// уводить загрузку на file:// или чужой сервер.
 [[nodiscard]] bool SafeMediaUrl(const QUrl &url) {
-	const auto host = url.host();
+	const auto host = url.host().toLower();
 	return url.isValid()
 		&& url.scheme() == u"https"_q
 		&& url.userInfo().isEmpty()
 		&& url.port(-1) == -1
 		&& (host == u"lrclib.net"_q
-			|| host == u"genius.com"_q);
+			|| host == u"genius.com"_q
+			|| host == u"lyrics.kugou.com"_q
+			|| host == u"music.163.com"_q
+			|| host == u"tekst-pesni.com"_q
+			|| host == u"www.tekst-pesni.com"_q);
+}
+
+void ApplySafeRedirects(QNetworkReply *reply) {
+	QObject::connect(reply, &QNetworkReply::redirected, reply,
+		[=](const QUrl &target) {
+			if (SafeMediaUrl(target)) {
+				Q_EMIT reply->redirectAllowed();
+			} else {
+				reply->abort();
+			}
+		});
 }
 
 // Слишком большие ответы обрываем: readAll() не должен собирать гигабайты.
@@ -234,8 +251,12 @@ void Request(
 	}
 	auto request = QNetworkRequest(url);
 	request.setRawHeader("User-Agent", "HoursGram Desktop (https://github.com/plshours/HorusGram-Desktop)");
+	request.setAttribute(
+		QNetworkRequest::RedirectPolicyAttribute,
+		QNetworkRequest::UserVerifiedRedirectPolicy);
 	request.setTransferTimeout(15000);
 	const auto reply = Net().get(request);
+	ApplySafeRedirects(reply);
 	LimitReply(reply, kMaxTextBytes);
 	QObject::connect(reply, &QNetworkReply::finished, [=] {
 		reply->deleteLater();
@@ -269,11 +290,20 @@ void GetJson(
 		const QString &address,
 		Fn<void(QJsonDocument)> done,
 		QByteArray referer = "https://music.163.com/") {
-	auto request = QNetworkRequest(QUrl(address));
+	const auto url = QUrl(address);
+	if (!SafeMediaUrl(url)) {
+		done(QJsonDocument());
+		return;
+	}
+	auto request = QNetworkRequest(url);
 	request.setRawHeader("User-Agent", "Mozilla/5.0");
 	request.setRawHeader("Referer", referer);
+	request.setAttribute(
+		QNetworkRequest::RedirectPolicyAttribute,
+		QNetworkRequest::UserVerifiedRedirectPolicy);
 	request.setTransferTimeout(15000);
 	const auto reply = Net().get(request);
+	ApplySafeRedirects(reply);
 	LimitReply(reply, kMaxTextBytes);
 	QObject::connect(reply, &QNetworkReply::finished, [=] {
 		reply->deleteLater();
@@ -305,19 +335,37 @@ void GetJson(
 	for (auto i = 0, count = int(data.size()); i != count; ++i) {
 		data[i] = char(uchar(data[i]) ^ key[i % 16]);
 	}
-	// qUncompress wants the size of the result in front, big endian; a
-	// guess is enough, the buffer grows when it is too small.
-	const auto guess = quint32(std::min<qint64>(
-		qint64(data.size()) * 8,
-		kMaxTextBytes));
-	auto sized = QByteArray(4, Qt::Uninitialized);
-	sized[0] = char((guess >> 24) & 0xFF);
-	sized[1] = char((guess >> 16) & 0xFF);
-	sized[2] = char((guess >> 8) & 0xFF);
-	sized[3] = char(guess & 0xFF);
-	sized += data;
-	const auto inflated = qUncompress(sized);
-	if (inflated.isEmpty() || inflated.size() > kMaxTextBytes) {
+	// Stream-inflate with a hard output ceiling so a crafted zlib stream
+	// (decompression bomb) cannot allocate unbounded memory.
+	auto stream = z_stream{};
+	stream.next_in = reinterpret_cast<Bytef*>(data.data());
+	stream.avail_in = uInt(data.size());
+	if (inflateInit(&stream) != Z_OK) {
+		return QString();
+	}
+	auto inflated = QByteArray();
+	auto chunk = std::array<char, 8192>();
+	auto ok = false;
+	while (true) {
+		stream.next_out = reinterpret_cast<Bytef*>(chunk.data());
+		stream.avail_out = uInt(chunk.size());
+		const auto status = inflate(&stream, Z_NO_FLUSH);
+		const auto produced = int(chunk.size() - stream.avail_out);
+		if (produced > 0) {
+			if (inflated.size() + produced > kMaxTextBytes) {
+				break;
+			}
+			inflated.append(chunk.data(), produced);
+		}
+		if (status == Z_STREAM_END) {
+			ok = true;
+			break;
+		} else if (status != Z_OK) {
+			break;
+		}
+	}
+	inflateEnd(&stream);
+	if (!ok || inflated.isEmpty()) {
 		return QString();
 	}
 	auto result = QString::fromUtf8(inflated);
@@ -628,9 +676,10 @@ void GetHtml(const QString &address, Fn<void(QString)> done) {
 		"HoursGram Desktop (https://github.com/plshours/HorusGram-Desktop)");
 	request.setAttribute(
 		QNetworkRequest::RedirectPolicyAttribute,
-		QNetworkRequest::NoLessSafeRedirectPolicy);
+		QNetworkRequest::UserVerifiedRedirectPolicy);
 	request.setTransferTimeout(15000);
 	const auto reply = Net().get(request);
+	ApplySafeRedirects(reply);
 	LimitReply(reply, kMaxTextBytes);
 	QObject::connect(reply, &QNetworkReply::finished, [=] {
 		reply->deleteLater();

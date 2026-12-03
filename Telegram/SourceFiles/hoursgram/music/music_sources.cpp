@@ -64,16 +64,28 @@ constexpr auto kUserAgent = "HoursGram Desktop "
 	return *result;
 }
 
+[[nodiscard]] bool SafeSourceUrl(const QUrl &url) {
+	const auto host = url.host().toLower();
+	return url.isValid()
+		&& url.scheme() == u"https"_q
+		&& url.userInfo().isEmpty()
+		&& url.port(-1) == -1
+		&& (host == u"rss.marketingtools.apple.com"_q
+			|| host == u"itunes.apple.com"_q
+			|| host == u"api.deezer.com"_q
+			|| host.endsWith(u".mzstatic.com"_q)
+			|| host.endsWith(u".dzcdn.net"_q));
+}
+
 // Addresses of covers come inside the answers of the platforms. Only https
-// is fetched: QNetworkAccessManager opens file: and qrc: as well, and an
-// address like that must never make the client read a local file.
+// to known catalog/artwork hosts is fetched, including across redirects.
 void Get(
 		const QString &url,
 		int limit,
 		Fn<void(QByteArray)> done,
 		bool http2 = true) {
 	const auto parsed = QUrl(url);
-	if (!parsed.isValid() || parsed.scheme() != u"https"_q) {
+	if (!SafeSourceUrl(parsed)) {
 		done(QByteArray());
 		return;
 	}
@@ -81,10 +93,25 @@ void Get(
 	request.setRawHeader("User-Agent", kUserAgent);
 	request.setAttribute(
 		QNetworkRequest::RedirectPolicyAttribute,
-		QNetworkRequest::NoLessSafeRedirectPolicy);
+		QNetworkRequest::UserVerifiedRedirectPolicy);
 	request.setAttribute(QNetworkRequest::Http2AllowedAttribute, http2);
 	request.setTransferTimeout(15000);
 	const auto reply = Manager().get(request);
+	reply->setReadBufferSize(limit + 1);
+	QObject::connect(reply, &QNetworkReply::redirected, reply,
+		[=](const QUrl &target) {
+			if (SafeSourceUrl(target)) {
+				Q_EMIT reply->redirectAllowed();
+			} else {
+				reply->abort();
+			}
+		});
+	QObject::connect(reply, &QNetworkReply::downloadProgress, reply,
+		[=](qint64 received, qint64 total) {
+			if (received > limit || total > limit) {
+				reply->abort();
+			}
+		});
 	QObject::connect(reply, &QNetworkReply::finished, [=] {
 		auto bytes = (reply->error() == QNetworkReply::NoError)
 			? reply->read(limit + 1)

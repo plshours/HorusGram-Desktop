@@ -149,9 +149,17 @@ QNetworkReply *Get(const QUrl &url, qint64 limit = 0, int timeoutMs = 20000) {
 	request.setRawHeader("User-Agent", kUserAgent);
 	request.setAttribute(
 		QNetworkRequest::RedirectPolicyAttribute,
-		QNetworkRequest::NoLessSafeRedirectPolicy);
+		QNetworkRequest::UserVerifiedRedirectPolicy);
 	request.setTransferTimeout(timeoutMs);
 	const auto reply = Net().get(request);
+	QObject::connect(reply, &QNetworkReply::redirected, reply,
+		[=](const QUrl &target) {
+			if (SafeMediaUrl(target)) {
+				Q_EMIT reply->redirectAllowed();
+			} else {
+				reply->abort();
+			}
+		});
 	if (limit > 0) {
 		reply->setReadBufferSize(limit + 1);
 		QObject::connect(reply, &QNetworkReply::downloadProgress, reply,
@@ -412,7 +420,8 @@ struct TrackStream {
 }
 
 [[nodiscard]] QString CachePath(const ScTrack &track) {
-	if (!ValidTrackId(track.id)) {
+	if (!ValidTrackId(track.id)
+		|| (track.extension != u"mp3"_q && track.extension != u"m4a"_q)) {
 		return QString();
 	}
 	return SoundCloudCacheDir() + '/' + track.id + '.' + track.extension;
@@ -514,7 +523,12 @@ void DownloadHls(
 				FinishFile(path, *buffer, done);
 				return;
 			}
-			const auto segment = Get(QUrl(parts[index]), kMaxAudioBytes);
+			const auto remaining = kMaxAudioBytes - buffer->size();
+			if (remaining <= 0) {
+				done({}, tr::hoursgram_MusicScDownloadFailed(tr::now));
+				return;
+			}
+			const auto segment = Get(QUrl(parts[index]), remaining);
 			QObject::connect(segment, &QNetworkReply::finished, [=] {
 				const auto ok = (segment->error() == QNetworkReply::NoError);
 				if (ok) {

@@ -42,6 +42,8 @@ namespace {
 // and nowhere else, and only these two paths of its API are passed on.
 constexpr auto kManulBase = "https://api.manulchiki.shop/v1";
 constexpr auto kManulTimeout = 180 * 1000;
+constexpr auto kMaxManulBody = qint64(4 * 1024 * 1024);
+constexpr auto kMaxManulResponse = qint64(8 * 1024 * 1024);
 constexpr auto kMaxFileSize = qint64(16 * 1024 * 1024);
 constexpr auto kPage = "hmcode/index.html";
 
@@ -49,17 +51,25 @@ constexpr auto kPage = "hmcode/index.html";
 // a server on this very machine elsewhere, under the name of the page.
 [[nodiscard]] bool IsOwnPage(const QString &uri) {
 	const auto url = QUrl(uri);
-	const auto host = url.host();
+	if (!url.isValid() || !url.userInfo().isEmpty()) {
+		return false;
+	}
+	const auto scheme = url.scheme().toLower();
+	const auto host = url.host().toLower();
+	const auto path = url.path();
+	const auto validPath = (path == u"/hmcode/index.html"_q)
+		|| path.endsWith(u"/hmcode/index.html"_q);
 #ifdef Q_OS_WIN
-	const auto own = (host == u"desktop-app-resource"_q);
-#else // Q_OS_WIN
 	const auto own = (host == u"desktop-app-resource"_q)
-		|| (host == u"127.0.0.1"_q)
-		|| (url.scheme() == u"desktop-app-resource"_q);
+		&& (scheme == u"https"_q || scheme == u"http"_q)
+		&& (path == u"/hmcode/index.html"_q);
+#else // Q_OS_WIN
+	const auto own = ((host == u"desktop-app-resource"_q
+			|| host == u"127.0.0.1"_q)
+			&& (scheme == u"https"_q || scheme == u"http"_q))
+		|| (scheme == u"desktop-app-resource"_q);
 #endif // Q_OS_WIN
-	return own
-		&& url.userInfo().isEmpty()
-		&& url.path().endsWith(u"hmcode/index.html"_q);
+	return own && validPath;
 }
 
 // Follows the links of the part of the path that exists, so that a link
@@ -79,17 +89,45 @@ constexpr auto kPage = "hmcode/index.html";
 	return real.isEmpty() ? QString() : (real + rest);
 }
 
-// The page may change files of the project, but never what git keeps for
-// itself: hooks there are run by git on their own, so a file the assistant
-// was talked into writing there would run code on the next commit.
-[[nodiscard]] bool IsGitInternal(const QString &root, const QString &path) {
-	const auto relative = QDir(root).relativeFilePath(path);
-	for (const auto &part : relative.split('/', Qt::SkipEmptyParts)) {
-		if (part.compare(u".git"_q, Qt::CaseInsensitive) == 0) {
+// Rejects control characters and Windows Alternate Data Streams / drive colons
+// in any relative path supplied by the WebView.
+[[nodiscard]] bool HasUnsafeRelativeChars(const QString &relative) {
+	for (const auto ch : relative) {
+		if (ch == ':' || ch.unicode() < 0x20) {
 			return true;
 		}
 	}
 	return false;
+}
+
+// The page may change files of the project, but never what git keeps for
+// itself: hooks there are run by git on their own, so a file the assistant
+// was talked into writing there would run code on the next commit.
+// Trailing dots and spaces are stripped so Windows NTFS ".git." / ".git "
+// aliases cannot bypass the check.
+[[nodiscard]] bool IsGitInternal(const QString &root, const QString &path) {
+	const auto hasGitSegment = [](const QString &base, const QString &target) {
+		const auto relative = QDir(base).relativeFilePath(target);
+		for (auto part : relative.split('/', Qt::SkipEmptyParts)) {
+			for (auto sub : part.split('\\', Qt::SkipEmptyParts)) {
+				while (sub.endsWith('.') || sub.endsWith(' ')) {
+					sub.chop(1);
+				}
+				if (sub.compare(u".git"_q, Qt::CaseInsensitive) == 0) {
+					return true;
+				}
+			}
+		}
+		return false;
+	};
+	if (hasGitSegment(root, path)) {
+		return true;
+	}
+	const auto realRoot = QFileInfo(root).canonicalFilePath();
+	const auto realPath = RealPath(path);
+	return !realRoot.isEmpty()
+		&& !realPath.isEmpty()
+		&& hasGitSegment(realRoot, realPath);
 }
 
 class Editor final : public base::has_weak_ptr {
@@ -288,8 +326,10 @@ void Editor::reply(int id, QJsonObject result) {
 	if (_dying || !_webview) {
 		return;
 	}
-	const auto json = QJsonDocument(
+	auto json = QJsonDocument(
 		QJsonArray{ id, result }).toJson(QJsonDocument::Compact);
+	json.replace("\xE2\x80\xA8", "\\u2028");
+	json.replace("\xE2\x80\xA9", "\\u2029");
 	_webview->eval(
 		"window.hmNative && window.hmNative.apply(null, " + json + ");");
 }
@@ -324,11 +364,24 @@ void Editor::manul(int id, const QJsonObject &message) {
 		return;
 	}
 	const auto key = message.value(u"key"_q).toString().trimmed();
-	if (key.isEmpty()
-		|| key.size() > 512
-		|| key.contains('\n')
-		|| key.contains('\r')) {
+	const auto validKey = [&] {
+		if (key.isEmpty() || key.size() > 512) {
+			return false;
+		}
+		for (const auto ch : key) {
+			if (ch.unicode() < 0x21 || ch.unicode() > 0x7E) {
+				return false;
+			}
+		}
+		return true;
+	}();
+	if (!validKey) {
 		fail(id, u"Неверный ключ"_q);
+		return;
+	}
+	const auto body = message.value(u"body"_q).toString().toUtf8();
+	if (body.size() > kMaxManulBody) {
+		fail(id, u"Запрос слишком большой"_q);
 		return;
 	}
 	if (!_network) {
@@ -338,8 +391,10 @@ void Editor::manul(int id, const QJsonObject &message) {
 		QUrl(QString::fromLatin1(kManulBase) + path));
 	request.setRawHeader("Authorization", "Bearer " + key.toUtf8());
 	request.setRawHeader("Accept", "application/json");
+	request.setAttribute(
+		QNetworkRequest::RedirectPolicyAttribute,
+		QNetworkRequest::ManualRedirectPolicy);
 	request.setTransferTimeout(kManulTimeout);
-	const auto body = message.value(u"body"_q).toString().toUtf8();
 	auto sent = (QNetworkReply*)nullptr;
 	if (body.isEmpty()) {
 		sent = _network->get(request);
@@ -349,6 +404,13 @@ void Editor::manul(int id, const QJsonObject &message) {
 			u"application/json"_q);
 		sent = _network->post(request, body);
 	}
+	sent->setReadBufferSize(kMaxManulResponse + 1);
+	QObject::connect(sent, &QNetworkReply::downloadProgress, sent,
+		[=](qint64 received, qint64 total) {
+			if (received > kMaxManulResponse || total > kMaxManulResponse) {
+				sent->abort();
+			}
+		});
 	const auto weak = base::make_weak(this);
 	QObject::connect(sent, &QNetworkReply::finished, [=] {
 		sent->deleteLater();
@@ -358,13 +420,22 @@ void Editor::manul(int id, const QJsonObject &message) {
 		}
 		const auto status = sent->attribute(
 			QNetworkRequest::HttpStatusCodeAttribute).toInt();
-		const auto text = status
-			? QString::fromUtf8(sent->readAll())
-			: sent->errorString();
-		strong->reply(id, QJsonObject{
-			{ u"status"_q, status },
-			{ u"text"_q, text },
-		});
+		if (status) {
+			const auto raw = sent->read(kMaxManulResponse + 1);
+			if (raw.size() > kMaxManulResponse) {
+				strong->fail(id, u"Ответ сервера слишком большой"_q);
+				return;
+			}
+			strong->reply(id, QJsonObject{
+				{ u"status"_q, status },
+				{ u"text"_q, QString::fromUtf8(raw) },
+			});
+		} else {
+			strong->reply(id, QJsonObject{
+				{ u"status"_q, 0 },
+				{ u"text"_q, sent->errorString() },
+			});
+		}
 	});
 }
 
@@ -401,7 +472,7 @@ void Editor::pickFolder(int id) {
 // Every path the page names is inside the folder the user picked: the
 // page can neither leave it with ".." nor reach anything else on disk.
 QString Editor::resolve(const QString &relative) const {
-	if (_root.isEmpty()) {
+	if (_root.isEmpty() || HasUnsafeRelativeChars(relative)) {
 		return QString();
 	}
 	const auto inside = [](const QString &path, const QString &root) {
@@ -465,6 +536,10 @@ void Editor::fileOperation(
 		}
 		reply(id, QJsonObject{ { u"entries"_q, entries } });
 	} else if (op == u"read"_q) {
+		if (!info.isFile()) {
+			fail(id, u"Не удалось прочитать файл"_q);
+			return;
+		}
 		if (info.size() > kMaxFileSize) {
 			fail(id, u"Файл слишком большой"_q);
 			return;
@@ -474,8 +549,13 @@ void Editor::fileOperation(
 			fail(id, u"Не удалось прочитать файл"_q);
 			return;
 		}
+		const auto bytes = file.read(kMaxFileSize + 1);
+		if (bytes.size() > kMaxFileSize) {
+			fail(id, u"Файл слишком большой"_q);
+			return;
+		}
 		reply(id, QJsonObject{
-			{ u"data"_q, QString::fromLatin1(file.readAll().toBase64()) },
+			{ u"data"_q, QString::fromLatin1(bytes.toBase64()) },
 		});
 	} else if (op == u"write"_q) {
 		const auto bytes = QByteArray::fromBase64(

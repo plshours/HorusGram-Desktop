@@ -120,6 +120,12 @@ Result Converter::run() {
 	}
 	_decoded = MakeFramePointer();
 	auto packet = av_packet_alloc();
+	if (!_decoded || !packet) {
+		if (packet) {
+			av_packet_free(&packet);
+		}
+		return fail(u"memory"_q);
+	}
 	const auto guard = gsl::finally([&] { av_packet_free(&packet); });
 	while (!(_videoDone && (_audioDone || !_audioDecoder))) {
 		const auto read = av_read_frame(_input.get(), packet);
@@ -155,13 +161,55 @@ Result Converter::run() {
 	};
 }
 
+[[nodiscard]] bool IsAllowedDemuxer(const AVInputFormat *iformat) {
+	if (!iformat || !iformat->name) {
+		return false;
+	}
+	static const auto allowed = QStringList{
+		u"mov"_q, u"mp4"_q, u"m4a"_q, u"3gp"_q, u"3g2"_q, u"mj2"_q,
+		u"matroska"_q, u"webm"_q, u"avi"_q, u"gif"_q, u"ogg"_q,
+		u"flv"_q, u"mpeg"_q, u"mpegts"_q, u"asf"_q,
+	};
+	const auto parts = QString::fromLatin1(iformat->name)
+		.toLower()
+		.split(',', Qt::SkipEmptyParts);
+	auto matched = false;
+	for (const auto &part : parts) {
+		if (part == u"hls"_q
+			|| part == u"applehttp"_q
+			|| part == u"concat"_q
+			|| part == u"sdp"_q
+			|| part == u"rtp"_q
+			|| part == u"rtsp"_q
+			|| part == u"tty"_q
+			|| part == u"crypto"_q
+			|| part == u"subfile"_q) {
+			return false;
+		}
+		if (allowed.contains(part)) {
+			matched = true;
+		}
+	}
+	return matched;
+}
+
 bool Converter::openInput() {
 	auto raw = (AVFormatContext*)nullptr;
+	auto options = (AVDictionary*)nullptr;
+	const auto freeOptions = gsl::finally([&] {
+		av_dict_free(&options);
+	});
+	// Restrict FFmpeg to local file reads so a playlist disguised as a
+	// video cannot trigger network requests or read arbitrary files.
+	av_dict_set(&options, "protocol_whitelist", "file", 0);
 	const auto name = QFile::encodeName(_path);
-	if (avformat_open_input(&raw, name.constData(), nullptr, nullptr) < 0) {
+	if (avformat_open_input(&raw, name.constData(), nullptr, &options) < 0) {
 		return false;
 	}
 	_input = InputPointer(raw);
+	if (!IsAllowedDemuxer(raw->iformat)) {
+		return false;
+	}
 	if (avformat_find_stream_info(raw, nullptr) < 0) {
 		return false;
 	}

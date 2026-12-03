@@ -99,11 +99,13 @@ struct Extra {
 
 [[nodiscard]] Extra LoadExtra() {
 	auto result = Extra();
+	constexpr auto kMaxLookFile = qint64(4 * 1024 * 1024);
 	auto file = QFile(IntroFolder() + u"look.json"_q);
-	if (!file.open(QIODevice::ReadOnly)) {
+	if (file.size() > kMaxLookFile || !file.open(QIODevice::ReadOnly)) {
 		return result;
 	}
-	const auto root = QJsonDocument::fromJson(file.readAll()).object();
+	const auto root = QJsonDocument::fromJson(
+		file.read(kMaxLookFile)).object();
 	result.cardRadius = std::clamp(
 		root.value(u"cardRadius"_q).toInt(-1),
 		-1,
@@ -339,9 +341,19 @@ void PaintStickers(QPainter &p, QSize outer) {
 	return (media ? videos : pictures).contains(suffix) ? suffix : QString();
 }
 
-[[nodiscard]] QByteArray DecodeData(const QJsonObject &data) {
-	return QByteArray::fromBase64(
-		data.value(u"base64"_q).toString().toLatin1());
+constexpr auto kMaxAssetBytes = qint64(16) * 1024 * 1024;
+constexpr auto kMaxIntroMediaBytes = qint64(128) * 1024 * 1024;
+constexpr auto kMaxStickers = 32;
+
+[[nodiscard]] QByteArray DecodeData(
+		const QJsonObject &data,
+		qint64 maxBytes = kMaxAssetBytes) {
+	const auto encoded = data.value(u"base64"_q).toString().toLatin1();
+	if (encoded.isEmpty() || encoded.size() > (maxBytes / 3 + 2) * 4) {
+		return QByteArray();
+	}
+	const auto decoded = QByteArray::fromBase64(encoded);
+	return (decoded.size() <= maxBytes) ? decoded : QByteArray();
 }
 
 [[nodiscard]] bool WriteFile(const QString &path, const QByteArray &bytes) {
@@ -485,7 +497,10 @@ bool ApplyConstructor(const QJsonObject &root, bool *needFiles) {
 			media.value(u"name"_q).toString(),
 			true);
 		if (!suffix.isEmpty()) {
-			SetIntroMedia(suffix, DecodeData(media));
+			const auto decoded = DecodeData(media, kMaxIntroMediaBytes);
+			if (!decoded.isEmpty()) {
+				SetIntroMedia(suffix, decoded);
+			}
 		}
 	}
 	const auto logo = login.value(u"logoData"_q).toObject();
@@ -539,6 +554,9 @@ bool ApplyConstructor(const QJsonObject &root, bool *needFiles) {
 		look.stickers.clear();
 		auto index = 0;
 		for (const auto &value : root.value(u"stickers"_q).toArray()) {
+			if (index >= kMaxStickers) {
+				break;
+			}
 			const auto object = value.toObject();
 			const auto data = object.value(u"data"_q).toObject();
 			if (object.value(u"page"_q).toString() != u"login"_q

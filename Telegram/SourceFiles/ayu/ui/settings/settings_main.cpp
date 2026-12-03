@@ -145,7 +145,9 @@ void BuildCategories(SectionBuilder &builder) {
 		.icon = { &st::menuIconPalette },
 	});
 	builder.addSectionButton({
-		.title = Label(u"Fonts and scale"_q, u"Шрифты и масштаб"_q),
+		.title = Label(
+			u"HorusGram design settings"_q,
+			u"Настройки дизайна HorusGram"_q),
 		.targetSection = AyuCustomization::Id(),
 		.icon = { &st::menuIconFont },
 	});

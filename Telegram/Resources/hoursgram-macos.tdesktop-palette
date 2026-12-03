@@ -161,3 +161,4 @@ titleBg: #f4f4f4;
 titleBgActive: #f4f4f4;
 titleFg: #999999;
 titleFgActive: #000000;
+currencyFg: #2481cc;

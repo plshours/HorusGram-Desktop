@@ -35,6 +35,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
 #include <QtCore/QRegularExpression>
+#include <QtCore/QSaveFile>
 
 namespace HoursGram::Chats {
 namespace {
@@ -71,11 +72,13 @@ void Load() {
 		return;
 	}
 	state.loaded = true;
+	constexpr auto kMaxHiddenFile = qint64(4 * 1024 * 1024);
 	auto file = QFile(Path());
-	if (!file.open(QIODevice::ReadOnly)) {
+	if (file.size() > kMaxHiddenFile || !file.open(QIODevice::ReadOnly)) {
 		return;
 	}
-	const auto root = QJsonDocument::fromJson(file.readAll()).object();
+	const auto root = QJsonDocument::fromJson(
+		file.read(kMaxHiddenFile)).object();
 	state.salt = QByteArray::fromHex(root.value(u"salt"_q).toString().toLatin1());
 	state.hash = QByteArray::fromHex(root.value(u"hash"_q).toString().toLatin1());
 	const auto chats = root.value(u"chats"_q).toObject();
@@ -103,9 +106,15 @@ void Save() {
 	root.insert(u"salt"_q, QString::fromLatin1(state.salt.toHex()));
 	root.insert(u"hash"_q, QString::fromLatin1(state.hash.toHex()));
 	root.insert(u"chats"_q, chats);
-	auto file = QFile(Path());
-	if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-		file.write(QJsonDocument(root).toJson(QJsonDocument::Compact));
+	const auto path = Path();
+	const auto payload = QJsonDocument(root).toJson(QJsonDocument::Compact);
+	auto file = QSaveFile(path);
+	if (file.open(QIODevice::WriteOnly)
+		&& file.write(payload) == payload.size()
+		&& file.commit()) {
+		QFile::setPermissions(
+			path,
+			QFileDevice::ReadOwner | QFileDevice::WriteOwner);
 	}
 }
 

@@ -809,7 +809,7 @@ function native(op, args = {}) {
 }
 function copyText(text) {
 	if (bridge) { native("copy", { text }).catch(() => {}); return; }
-	if (navigator.clipboard && window.isSecureContext) { copyText(text); return; }
+	if (navigator.clipboard && window.isSecureContext) { navigator.clipboard.writeText(text).catch(() => {}); return; }
 	const area = document.createElement("textarea");
 	area.value = text;
 	document.body.appendChild(area);
@@ -1893,8 +1893,18 @@ function addTyping(m = mode) {
 	return push(div, m);
 }
 const codeStore = {};
-function renderAnswer(text) {
-	// Блоки ```file:путь становятся карточками изменений, остальные — кодом с кнопками.
+function isSafeProjectPath(path) {
+	if (!path || path.length > 512 || /[\x00-\x1f\\:]/.test(path) || path.startsWith("/")) return false;
+	const parts = path.split("/");
+	for (const raw of parts) {
+		if (!raw || raw === "." || raw === "..") return false;
+		const trimmed = raw.replace(/[. ]+$/g, "");
+		if (!trimmed || trimmed.toLowerCase() === ".git") return false;
+	}
+	return true;
+}
+function renderAnswer(text, allowFiles = false) {
+	// Блоки ```file:путь становятся карточками изменений только в режиме агента, остальные — кодом с кнопками.
 	const re = /```([^\n`]*)\n([\s\S]*?)```/g;
 	let html = "", last = 0, m;
 	const changes = [];
@@ -1903,9 +1913,9 @@ function renderAnswer(text) {
 		const head = m[1].trim();
 		const id = "c" + Math.random().toString(36).slice(2);
 		codeStore[id] = m[2];
-		if (head.startsWith("file:")) {
-			const path = head.slice(5).trim().replace(/^\.?\//, "");
-			changes.push({ id, path });
+		const targetPath = head.startsWith("file:") ? head.slice(5).trim().replace(/^\.?\//, "") : "";
+		if (allowFiles && targetPath && isSafeProjectPath(targetPath)) {
+			changes.push({ id, path: targetPath });
 			html += `<div class="change" id="ch-${id}"></div>`;
 		} else {
 			html += `<div class="codebox"><div class="bar"><span class="lang">${escapeHtml(head || "код")}</span>
@@ -1954,10 +1964,11 @@ function finishChange(change, label) {
 	const card = document.getElementById("ch-" + change.id);
 	if (!card) return;
 	card.classList.add("done");
-	card.querySelector(".acts").innerHTML = `<span class="hint">${label}</span>`;
+	card.querySelector(".acts").innerHTML = `<span class="hint">${escapeHtml(label)}</span>`;
 }
 async function applyChange(change) {
 	if (!ws) { toast("Сначала открой или создай папку"); return; }
+	if (!isSafeProjectPath(change.path)) { toast("Небезопасный путь файла"); return; }
 	const text = codeStore[change.id];
 	if (!nodeAt(change.path)) {
 		await createFileNode(change.path, "");
@@ -2077,11 +2088,11 @@ async function ask(question) {
 		const answer = json?.choices?.[0]?.message?.content ?? "(пустой ответ)";
 		histories[m].push({ role: "user", content: question }, { role: "assistant", content: answer });
 		typing.remove();
-		const { html, changes } = renderAnswer(answer);
+		const { html, changes } = renderAnswer(answer, m === "agent");
 		addBubble("bot", html || "Готово.", m);
 		for (const ch of changes) {
 			await renderChange(ch);
-			if (settings.agentAuto) await applyChange(ch);
+			if (m === "agent" && settings.agentAuto) await applyChange(ch);
 		}
 	} catch (e) {
 		typing.remove();
@@ -2145,26 +2156,71 @@ function registerManulInline() {
 }
 
 // =====================================================================
-//  Запуск Python прямо здесь (Pyodide)
+//  Запуск Python в изолированном Web Worker (Pyodide): без доступа к
+//  DOM, localStorage (API-ключу) и нативному файловому мосту.
 // =====================================================================
+let pyWorker = null;
+let pyReady = null;
+let pyRunSeq = 0;
+const pyPending = new Map();
+const PY_WORKER_SRC = `
 let pyodide = null;
+self.onmessage = async (e) => {
+	const { id, code } = e.data || {};
+	try {
+		if (!pyodide) {
+			self.postMessage({ type: "info", text: "Загружаю Python (один раз, ~10 МБ)…" });
+			importScripts("https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js");
+			pyodide = await loadPyodide();
+			pyodide.setStdout({ batched: (s) => self.postMessage({ type: "out", text: s }) });
+			pyodide.setStderr({ batched: (s) => self.postMessage({ type: "err", text: s }) });
+			pyodide.setStdin({ error: true });
+		}
+		const started = performance.now();
+		await pyodide.runPythonAsync(code);
+		self.postMessage({ type: "done", id, ms: performance.now() - started });
+	} catch (err) {
+		self.postMessage({ type: "fail", id, text: String(err && err.message || err) });
+	}
+};
+`;
+function ensurePyWorker() {
+	if (pyWorker) return pyWorker;
+	const url = URL.createObjectURL(new Blob([PY_WORKER_SRC], { type: "text/javascript" }));
+	pyWorker = new Worker(url);
+	URL.revokeObjectURL(url);
+	pyWorker.onmessage = (e) => {
+		const msg = e.data || {};
+		if (msg.type === "info") log(msg.text, "info");
+		else if (msg.type === "out") log(msg.text);
+		else if (msg.type === "err") log(msg.text, "err");
+		else if (msg.type === "done" || msg.type === "fail") {
+			const done = pyPending.get(msg.id);
+			if (done) { pyPending.delete(msg.id); done(msg); }
+		}
+	};
+	pyWorker.onerror = (e) => {
+		for (const done of pyPending.values()) done({ type: "fail", text: e.message || "Ошибка запуска Python" });
+		pyPending.clear();
+		pyWorker.terminate();
+		pyWorker = null;
+	};
+	return pyWorker;
+}
 async function runPython() {
 	if (!activePath || !models.get(activePath) || models.get(activePath).model.getLanguageId() !== "python") { toast("Открой .py файл"); return; }
 	settings.showBottom = true; applyLayout(); showBottom("output");
 	const code = models.get(activePath).model.getValue();
 	log(`▶ ${activePath}`, "info");
 	try {
-		if (!pyodide) {
-			log("Загружаю Python (один раз, ~10 МБ)…", "info");
-			await loadScript("https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js");
-			pyodide = await loadPyodide();
-			pyodide.setStdout({ batched: (s) => log(s) });
-			pyodide.setStderr({ batched: (s) => log(s, "err") });
-			pyodide.setStdin({ stdin: () => prompt("input():") ?? "" });
-		}
-		const started = performance.now();
-		await pyodide.runPythonAsync(code);
-		log(`✓ Готово за ${((performance.now() - started) / 1000).toFixed(2)} с`, "info");
+		const worker = ensurePyWorker();
+		const id = ++pyRunSeq;
+		const res = await new Promise((resolve) => {
+			pyPending.set(id, resolve);
+			worker.postMessage({ id, code });
+		});
+		if (res.type === "done") log(`✓ Готово за ${(res.ms / 1000).toFixed(2)} с`, "info");
+		else log(res.text || "Ошибка выполнения", "err");
 	} catch (e) {
 		log(String(e.message || e), "err");
 	}
@@ -2477,7 +2533,7 @@ function openModelPicker(anchor) {
 			const row = document.createElement("div");
 			row.className = "m" + (id === settings.model ? " on" : "");
 			row.title = id;
-			row.innerHTML = `<div class="t"><div class="n">${escapeHtml(title)}</div><div class="id">${escapeHtml(id)}</div>${tags.length ? `<div class="tags">${tags.map((t) => `<span>${t}</span>`).join("")}</div>` : ""}</div>${CHECK}`;
+			row.innerHTML = `<div class="t"><div class="n">${escapeHtml(title)}</div><div class="id">${escapeHtml(id)}</div>${tags.length ? `<div class="tags">${tags.map((t) => `<span>${escapeHtml(t)}</span>`).join("")}</div>` : ""}</div>${CHECK}`;
 			row.onclick = () => { setModel(id); close(); };
 			list.appendChild(row);
 		}

@@ -6,6 +6,7 @@
 
 #include "api/api_common.h"
 #include "apiwrap.h"
+#include "base/random.h"
 #include "base/unixtime.h"
 #include "core/file_utilities.h"
 #include "data/data_chat_participant_status.h"
@@ -30,6 +31,7 @@
 #include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QRegularExpression>
+#include <QtCore/QSaveFile>
 #include <QtCore/QStandardPaths>
 
 namespace HoursGram::Chats {
@@ -309,32 +311,55 @@ struct Day {
 }
 
 [[nodiscard]] QString IcsText(QString text) {
-	return text
-		.replace(QChar('\\'), u"\\\\"_q)
-		.replace(QChar(';'), u"\\;"_q)
-		.replace(QChar(','), u"\\,"_q)
-		.replace(QChar('\r'), QString())
-		.replace(QChar('\n'), u"\\n"_q);
+	auto cleaned = QString();
+	cleaned.reserve(text.size());
+	for (const auto ch : text) {
+		const auto code = ch.unicode();
+		if (code == '\r') {
+			continue;
+		} else if (code == '\n'
+			|| code == 0x0085
+			|| code == 0x2028
+			|| code == 0x2029) {
+			cleaned += u"\\n"_q;
+		} else if (code < 0x20 || code == 0x7F) {
+			continue;
+		} else if (ch == '\\' || ch == ';' || ch == ',') {
+			cleaned += QChar('\\');
+			cleaned += ch;
+		} else {
+			cleaned += ch;
+		}
+	}
+	return cleaned;
 }
 
 [[nodiscard]] QString IcsTime(const QDateTime &when) {
 	return when.toUTC().toString(u"yyyyMMdd'T'HHmmss'Z'"_q);
 }
 
-// Writes the event into a file of the iCalendar format and gives it to the
-// calendar of the system.
+// Writes the event into a file of the iCalendar format in the user's private
+// cache directory and gives it to the calendar of the system.
 bool ExportToCalendar(
 		const QString &title,
 		const QString &details,
 		const QDateTime &when,
 		int remindBefore) {
-	const auto folder = QStandardPaths::writableLocation(
-		QStandardPaths::TempLocation);
-	if (folder.isEmpty()) {
+	const auto base = QStandardPaths::writableLocation(
+		QStandardPaths::CacheLocation);
+	if (base.isEmpty()) {
 		return false;
 	}
+	const auto folder = QDir(base).filePath(u"hoursgram_events"_q);
+	if (!QDir().mkpath(folder)) {
+		return false;
+	}
+	const auto token = base::RandomValue<uint64>();
 	const auto path = QDir(folder).filePath(
-		u"horusgram-event-%1.ics"_q.arg(when.toSecsSinceEpoch()));
+		u"horusgram-event-%1-%2.ics"_q
+			.arg(when.toSecsSinceEpoch())
+			.arg(token, 16, 16, QChar('0')));
+	const auto safeRemind = std::clamp(remindBefore, 0, 60 * 24 * 365);
 	auto lines = QStringList{
 		u"BEGIN:VCALENDAR"_q,
 		u"VERSION:2.0"_q,
@@ -350,22 +375,26 @@ bool ExportToCalendar(
 		u"SUMMARY:"_q + IcsText(title),
 		u"DESCRIPTION:"_q + IcsText(details),
 	};
-	if (remindBefore > 0) {
+	if (safeRemind > 0) {
 		lines.append(QStringList{
 			u"BEGIN:VALARM"_q,
-			u"TRIGGER:-PT%1M"_q.arg(remindBefore),
+			u"TRIGGER:-PT%1M"_q.arg(safeRemind),
 			u"ACTION:DISPLAY"_q,
 			u"DESCRIPTION:"_q + IcsText(title),
 			u"END:VALARM"_q,
 		});
 	}
 	lines.append(QStringList{ u"END:VEVENT"_q, u"END:VCALENDAR"_q });
-	auto file = QFile(path);
-	if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+	const auto payload = (lines.join(u"\r\n"_q) + u"\r\n"_q).toUtf8();
+	auto file = QSaveFile(path);
+	if (!file.open(QIODevice::WriteOnly)
+		|| file.write(payload) != payload.size()
+		|| !file.commit()) {
 		return false;
 	}
-	file.write((lines.join(u"\r\n"_q) + u"\r\n"_q).toUtf8());
-	file.close();
+	QFile::setPermissions(
+		path,
+		QFileDevice::ReadOwner | QFileDevice::WriteOwner);
 	File::Launch(path);
 	return true;
 }

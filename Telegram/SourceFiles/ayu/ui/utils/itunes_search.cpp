@@ -640,11 +640,40 @@ QStringList splitArtists(const QString &artists) {
 	return list;
 }
 
+constexpr auto kMaxJsonBytes = qint64(4 * 1024 * 1024);
+constexpr auto kMaxCoverBytes = qint64(8 * 1024 * 1024);
+
+[[nodiscard]] bool IsSafeItunesUrl(const QUrl &url) {
+	const auto host = url.host().toLower();
+	return url.isValid()
+		&& url.scheme() == u"https"_q
+		&& url.userInfo().isEmpty()
+		&& url.port(-1) == -1
+		&& (host == u"itunes.apple.com"_q
+			|| host.endsWith(u".mzstatic.com"_q));
+}
+
 std::unique_ptr<QNetworkReply, void(*)(QNetworkReply *)> execWithTimeout(
 	QNetworkAccessManager &nam,
 	const QNetworkRequest &req,
-	int timeoutMs) {
+	int timeoutMs,
+	qint64 maxBytes) {
 	QNetworkReply *reply = nam.get(req);
+	reply->setReadBufferSize(maxBytes + 1);
+	QObject::connect(reply, &QNetworkReply::redirected, reply,
+		[=](const QUrl &target) {
+			if (IsSafeItunesUrl(target)) {
+				Q_EMIT reply->redirectAllowed();
+			} else {
+				reply->abort();
+			}
+		});
+	QObject::connect(reply, &QNetworkReply::downloadProgress, reply,
+		[=](qint64 received, qint64 total) {
+			if (received > maxBytes || total > maxBytes) {
+				reply->abort();
+			}
+		});
 	QEventLoop loop;
 	QTimer timer;
 	timer.setSingleShot(true);
@@ -660,18 +689,28 @@ std::unique_ptr<QNetworkReply, void(*)(QNetworkReply *)> execWithTimeout(
 	return {reply, [](QNetworkReply *r) { if (r) r->deleteLater(); }};
 }
 
-QByteArray getBytesWithTimeout(const QUrl &url, int timeoutMs, QByteArray *contentTypeOut = nullptr) {
+QByteArray getBytesWithTimeout(
+		const QUrl &url,
+		int timeoutMs,
+		qint64 maxBytes,
+		QByteArray *contentTypeOut = nullptr) {
+	if (!IsSafeItunesUrl(url)) {
+		return {};
+	}
 	QNetworkAccessManager nam;
 	QNetworkRequest req(url);
-	req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
-	auto replyPtr = execWithTimeout(nam, req, timeoutMs);
+	req.setAttribute(
+		QNetworkRequest::RedirectPolicyAttribute,
+		QNetworkRequest::UserVerifiedRedirectPolicy);
+	auto replyPtr = execWithTimeout(nam, req, timeoutMs, maxBytes);
 	QNetworkReply *reply = replyPtr.get();
 	if (!reply) return {};
 	if (reply->error() != QNetworkReply::NoError) return {};
 	if (contentTypeOut) {
 		*contentTypeOut = reply->header(QNetworkRequest::ContentTypeHeader).toByteArray();
 	}
-	return reply->readAll();
+	const auto bytes = reply->read(maxBytes + 1);
+	return (bytes.size() > maxBytes) ? QByteArray() : bytes;
 }
 
 struct ItunesTrack
@@ -760,7 +799,7 @@ QImage FetchCover(const QString &performer, const QString &title, int sizeHintPx
 	const auto guard = gsl::finally([] { running().fetch_sub(1); });
 
 	const auto url = buildItunesUrl(perf, titl);
-	const auto json = getBytesWithTimeout(url, timeoutMs);
+	const auto json = getBytesWithTimeout(url, timeoutMs, kMaxJsonBytes);
 	if (json.isEmpty()) return {};
 	const auto tracks = parseTracks(json);
 	if (tracks.isEmpty()) return remember(QImage());
@@ -771,7 +810,7 @@ QImage FetchCover(const QString &performer, const QString &title, int sizeHintPx
 	if (artwork.isEmpty()) return remember(QImage());
 
 	QByteArray contentType;
-	const auto imgBytes = getBytesWithTimeout(QUrl(artwork), timeoutMs, &contentType);
+	const auto imgBytes = getBytesWithTimeout(QUrl(artwork), timeoutMs, kMaxCoverBytes, &contentType);
 	if (imgBytes.isEmpty()) return {};
 
 	QImage img;

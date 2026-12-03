@@ -475,3 +475,4 @@ sideBarBadgeBg: #83aade;
 sideBarBadgeBgMuted: #2f4157;
 statisticsChartInactive: #283848C8;
 statisticsChartActive: #83aadeD8;
+currencyFg: #2ea6ff;

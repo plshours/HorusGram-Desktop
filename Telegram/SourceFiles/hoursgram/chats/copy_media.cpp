@@ -24,6 +24,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QMimeData>
+#include <QtCore/QStandardPaths>
 #include <QtCore/QUrl>
 #include <QtGui/QClipboard>
 #include <QtGui/QGuiApplication>
@@ -54,17 +55,38 @@ struct Job {
 };
 
 [[nodiscard]] QString Folder() {
-	return QDir::tempPath() + u"/HoursGram/clipboard/"_q;
+	return QStandardPaths::writableLocation(QStandardPaths::CacheLocation)
+		+ u"/hoursgram_clipboard/"_q;
 }
 
-// Names come from the senders of the files, so only a plain name is kept.
+// Names come from the senders of the files, so only a plain safe name is kept.
 [[nodiscard]] QString SafeName(QString name) {
-	for (const auto ch : { '/', '\\', ':', '*', '?', '"', '<', '>', '|' }) {
-		name.replace(QChar(ch), QChar('_'));
+	for (auto &ch : name) {
+		const auto code = ch.unicode();
+		if (code < 0x20
+			|| code == 0x7F
+			|| ch == '/' || ch == '\\' || ch == ':' || ch == '*'
+			|| ch == '?' || ch == '"' || ch == '<' || ch == '>' || ch == '|') {
+			ch = QChar('_');
+		}
 	}
 	name = name.trimmed();
 	while (name.startsWith(QChar('.'))) {
 		name.remove(0, 1);
+	}
+	while (name.endsWith(QChar('.')) || name.endsWith(QChar(' '))) {
+		name.chop(1);
+	}
+	static const auto reserved = QStringList{
+		u"CON"_q, u"PRN"_q, u"AUX"_q, u"NUL"_q,
+		u"COM1"_q, u"COM2"_q, u"COM3"_q, u"COM4"_q, u"COM5"_q,
+		u"COM6"_q, u"COM7"_q, u"COM8"_q, u"COM9"_q,
+		u"LPT1"_q, u"LPT2"_q, u"LPT3"_q, u"LPT4"_q, u"LPT5"_q,
+		u"LPT6"_q, u"LPT7"_q, u"LPT8"_q, u"LPT9"_q,
+	};
+	const auto stem = name.section('.', 0, 0).toUpper();
+	if (!name.isEmpty() && reserved.contains(stem)) {
+		name.prepend(QChar('_'));
 	}
 	return name;
 }

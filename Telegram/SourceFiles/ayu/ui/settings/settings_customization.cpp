@@ -447,7 +447,9 @@ const auto kMeta = BuildHelper({
 } // namespace
 
 rpl::producer<QString> AyuCustomization::title() {
-	return tr::ayu_CategoryCustomization();
+	return rpl::single(HoursGram::Music::Tr(
+		"HorusGram design settings",
+		"Настройки дизайна HorusGram"));
 }
 
 AyuCustomization::AyuCustomization(

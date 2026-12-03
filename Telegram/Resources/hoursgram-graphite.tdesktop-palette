@@ -474,3 +474,4 @@ sideBarBadgeFg: #FFFFFF;
 boxDividerBg: #121212;
 boxDividerFg: #12121200;
 inputFieldBg: #18181800;
+currencyFg: #5B8CF5;

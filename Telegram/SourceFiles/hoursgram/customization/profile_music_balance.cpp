@@ -111,7 +111,7 @@ BalanceCard::BalanceCard(QWidget *parent, not_null<UserData*> user)
 	const auto refreshIcon = [=] {
 		_icon = Ui::Earn::IconCurrencyTwoTone(
 			st::infoMusicButtonCover / 2,
-			st::currencyFg->c);
+			st::windowBgActive->c);
 		update();
 	};
 	refreshIcon();
