@@ -46,7 +46,8 @@ constexpr auto kChartLimit = 100;
 constexpr auto kSearchLimit = 50;
 constexpr auto kCatalogPerSource = 25;
 constexpr auto kCatalogLimit = 40;
-constexpr auto kSavedLimit = 100;
+constexpr auto kSavedPageLimit = 100;
+constexpr auto kSavedMaxPages = 100;
 constexpr auto kFreshDays = 45;
 constexpr auto kMinFresh = 12;
 constexpr auto kMaxArtworkCached = 400;
@@ -660,10 +661,27 @@ void SearchSoundCloud(
 	});
 }
 
-void LoadSavedMusic(
-		not_null<Main::Session*> session,
-		Fn<void(std::vector<AudioMsgId>)> done) {
+namespace {
+
+struct SavedMusicState {
+	std::vector<FullMsgId> ids;
+	Fn<void(std::vector<AudioMsgId>)> done;
+	int pages = 0;
+};
+
+void LoadSavedMusicPage(
+		base::weak_ptr<Main::Session> weakSession,
+		std::shared_ptr<SavedMusicState> state,
+		MsgId offsetId) {
+	const auto session = weakSession.get();
+	if (!session) {
+		return;
+	}
 	const auto peer = not_null<PeerData*>(session->user());
+	const auto mtpOffsetId = int(std::clamp(
+		offsetId.bare,
+		int64(0),
+		int64(0x3FFFFFFF)));
 	session->api().request(MTPmessages_Search(
 		MTP_flags(MTPmessages_Search::Flag(0)),
 		peer->input(),
@@ -675,28 +693,68 @@ void LoadSavedMusic(
 		MTP_inputMessagesFilterMusic(),
 		MTP_int(0),
 		MTP_int(0),
+		MTP_int(mtpOffsetId),
 		MTP_int(0),
-		MTP_int(0),
-		MTP_int(kSavedLimit),
+		MTP_int(kSavedPageLimit),
 		MTP_int(0),
 		MTP_int(0),
 		MTP_long(0)
 	)).done([=](const MTPmessages_Messages &result) {
+		const auto strong = weakSession.get();
+		if (!strong) {
+			return;
+		}
+		const auto peer = not_null<PeerData*>(strong->user());
 		const auto parsed = Api::ParseSearchResult(
 			peer,
 			Storage::SharedMediaType::MusicFile,
-			MsgId(0),
+			offsetId,
 			Data::LoadDirection::Before,
 			result);
-		auto ids = std::vector<FullMsgId>();
-		ids.reserve(parsed.messageIds.size());
+		auto minId = MsgId(0);
+		state->ids.reserve(state->ids.size() + parsed.messageIds.size());
 		for (const auto &msgId : parsed.messageIds) {
-			ids.push_back(FullMsgId(peer->id, msgId));
+			state->ids.push_back(FullMsgId(peer->id, msgId));
+			if (!minId || msgId < minId) {
+				minId = msgId;
+			}
 		}
-		done(CollectAudio(session, ids));
+		if (offsetId > MsgId(0)
+			&& parsed.noSkipRange.from > MsgId(0)
+			&& (!minId || parsed.noSkipRange.from < minId)) {
+			minId = parsed.noSkipRange.from;
+		}
+		const auto isFinalType = (result.type() == mtpc_messages_messages)
+			|| (result.type() == mtpc_messages_messagesNotModified);
+		const auto canContinue = !isFinalType
+			&& !parsed.messageIds.empty()
+			&& (minId > MsgId(0))
+			&& (offsetId == MsgId(0) || minId < offsetId)
+			&& (++state->pages < kSavedMaxPages);
+		if (canContinue) {
+			LoadSavedMusicPage(weakSession, state, minId);
+			return;
+		}
+		state->done(CollectAudio(strong, state->ids));
 	}).fail([=](const MTP::Error &) {
-		done({});
+		const auto strong = weakSession.get();
+		if (!strong) {
+			return;
+		}
+		state->done(state->ids.empty()
+			? std::vector<AudioMsgId>()
+			: CollectAudio(strong, state->ids));
 	}).send();
+}
+
+} // namespace
+
+void LoadSavedMusic(
+		not_null<Main::Session*> session,
+		Fn<void(std::vector<AudioMsgId>)> done) {
+	auto state = std::make_shared<SavedMusicState>();
+	state->done = std::move(done);
+	LoadSavedMusicPage(base::make_weak(session), std::move(state), MsgId(0));
 }
 
 void ResolveChartTrack(

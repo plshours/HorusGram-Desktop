@@ -49,6 +49,12 @@ infoInviteToBotButton: SettingsButton(infoSharedMediaButton) {
 	textFg: lightButtonFg;
 	textFgOver: lightButtonFgOver;
 }
+infoAddContactIconPosition: point(12px, 4px);
+infoAddContactButton: SettingsButton(infoSharedMediaButton) {
+	textFg: lightButtonFg;
+	textFgOver: lightButtonFgOver;
+	padding: margins(52px, 10px, 16px, 10px);
+}
 infoBlockButtonSkip: 8px;
 infoSharedMediaCountButton: SettingsCountButton(managePeerButton) {
 	button: infoSharedMediaButton;

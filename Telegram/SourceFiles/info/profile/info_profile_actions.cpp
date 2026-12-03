@@ -1027,7 +1027,8 @@ auto AddActionButton(
 		ToggleOn &&toggleOn,
 		Callback &&callback,
 		const style::icon *icon,
-		const style::SettingsButton &st = st::infoSharedMediaButton) {
+		const style::SettingsButton &st = st::infoSharedMediaButton,
+		const style::point &iconPosition = st::infoSharedMediaButtonIconPosition) {
 	auto result = parent->add(object_ptr<Ui::SlideWrap<Ui::SettingsButton>>(
 		parent,
 		object_ptr<Ui::SettingsButton>(
@@ -1045,7 +1046,7 @@ auto AddActionButton(
 		object_ptr<Profile::FloatingIcon>(
 			result,
 			*icon,
-			st::infoSharedMediaButtonIconPosition);
+			iconPosition);
 	}
 	return result;
 };
@@ -2526,8 +2527,8 @@ BlockPart DetailsFiller::makeAddAsContact(not_null<UserData*> user) {
 		parent,
 		object_ptr<Ui::VerticalLayout>(parent));
 	const auto raw = wrap.data();
-	// HorusGram: a button with an icon, like the other actions of the
-	// profile, instead of a line of blue capitals.
+	// HorusGram: a standalone card button with tight left alignment and
+	// accent-colored text.
 	AddActionButton(
 		raw->entity(),
 		tr::lng_info_add_as_contact(),
@@ -2536,7 +2537,9 @@ BlockPart DetailsFiller::makeAddAsContact(not_null<UserData*> user) {
 			controller->uiShow()->show(
 				Box(EditContactBox, controller, user));
 		},
-		&st::hoursgramInfoIconAddContact);
+		&st::hoursgramInfoIconAddContact,
+		st::infoAddContactButton,
+		st::infoAddContactIconPosition);
 	raw->toggleOn(CanAddContactValue(user));
 	return BlockPart{
 		.widget = std::move(wrap),
@@ -2978,7 +2981,9 @@ void DetailsFiller::buildBlocks() {
 	}
 	_blocks.add(makeInfo());
 	if (const auto user = _peer->asUser()) {
+		_blocks.addSeparator();
 		_blocks.add(makeAddAsContact(user));
+		_blocks.addSeparator();
 		addBotVerify();
 		if (const auto info = user->botInfo.get()) {
 			if (info->hasMainApp) {
