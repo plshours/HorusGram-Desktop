@@ -75,7 +75,9 @@ constexpr auto kUserAgent = "HoursGram Desktop "
 			|| host == u"itunes.apple.com"_q
 			|| host == u"api.deezer.com"_q
 			|| host.endsWith(u".mzstatic.com"_q)
-			|| host.endsWith(u".dzcdn.net"_q));
+			|| host.endsWith(u".dzcdn.net"_q)
+			|| host.endsWith(u".sndcdn.com"_q)
+			|| host.endsWith(u".soundcloud.cloud"_q));
 }
 
 // Addresses of covers come inside the answers of the platforms. Only https
@@ -346,20 +348,26 @@ void FinishArtwork(const QString &url, QImage image) {
 	}
 }
 
-void SendArtwork(const QString &url, int attempt) {
-	Get(url, kMaxArtworkSize, [=](QByteArray bytes) {
+void SendArtwork(const QString &cacheKey, const QString &fetchUrl, int attempt) {
+	Get(fetchUrl, kMaxArtworkSize, [=](QByteArray bytes) {
 		auto image = QImage();
 		if (!bytes.isEmpty()) {
 			image.loadFromData(bytes);
 		}
 		if (image.isNull() && attempt + 1 < kArtworkAttempts) {
+			// Older SoundCloud tracks/avatars may lack a -t500x500 variant (404);
+			// fall back to -large on retry while caching under the requested key.
+			auto nextUrl = fetchUrl;
+			if (nextUrl.contains(u"-t500x500."_q)) {
+				nextUrl.replace(u"-t500x500."_q, u"-large."_q);
+			}
 			QTimer::singleShot(
 				kArtworkRetryDelay * (attempt + 1),
 				&Manager(),
-				[=] { SendArtwork(url, attempt + 1); });
+				[=] { SendArtwork(cacheKey, nextUrl, attempt + 1); });
 			return;
 		}
-		FinishArtwork(url, std::move(image));
+		FinishArtwork(cacheKey, std::move(image));
 	}, false);
 }
 
@@ -369,7 +377,7 @@ void SendNextArtworks() {
 		const auto url = queue.urls.front();
 		queue.urls.pop_front();
 		++queue.active;
-		SendArtwork(url, 0);
+		SendArtwork(url, url, 0);
 	}
 }
 

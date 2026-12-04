@@ -406,6 +406,9 @@ struct TrackStream {
 	if (result.artworkUrl.isEmpty()) {
 		result.artworkUrl = user.value("avatar_url").toString();
 	}
+	if (result.artworkUrl.startsWith(u"http://"_q)) {
+		result.artworkUrl.replace(0, 7, u"https://"_q);
+	}
 	result.permalink = object.value("permalink_url").toString();
 	result.durationMs = object.value("duration").toInt();
 	result.authorization = object.value("track_authorization").toString();
