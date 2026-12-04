@@ -161,7 +161,19 @@ bool parse_metadata(std::string_view source, Metadata& out, std::string* error) 
         else if (key_is(key, "app_version")) out.app_version = unquote(rest);
         else if (key_is(key, "min_version")) {
             const auto value = unquote(rest);
-            out.app_version = value.rfind(">=", 0) == 0 ? value : ">=" + value;
+            // exteraGram Android plugins declare __min_version__ like "11.12.0"
+            // (Android Telegram version scheme), whereas HorusGram Desktop uses 7.x.
+            // Ignore Android >=10.x min_version constraints on Desktop.
+            int major = 0;
+            size_t i = 0;
+            while (i < value.size() && !std::isdigit(static_cast<unsigned char>(value[i]))) ++i;
+            while (i < value.size() && std::isdigit(static_cast<unsigned char>(value[i]))) {
+                major = major * 10 + (value[i] - '0');
+                ++i;
+            }
+            if (major > 0 && major < 10) {
+                out.app_version = value.rfind(">=", 0) == 0 ? value : ">=" + value;
+            }
         } else if (key_is(key, "sdk_version")) out.sdk_version = unquote(rest);
         else if (key_is(key, "engine")) out.engine = unquote(rest);
         else if (key_is(key, "requirements")) {

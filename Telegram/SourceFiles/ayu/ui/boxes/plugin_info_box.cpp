@@ -41,6 +41,7 @@
 #include "ui/widgets/scroll_area.h"
 #include "window/window_session_controller.h"
 
+#include <QFile>
 #include <QPainterPath>
 #include <QRegularExpression>
 #include <filesystem>
@@ -426,15 +427,38 @@ void FillPluginInfoBox(
 	auto scanResult = hgpl::SecurityScanResult{};
 	std::string scanErr;
 	const auto fsPath = std::filesystem::path(pluginPath.toStdU16String());
-	const auto scanOk = hg && hg->scan_file(fsPath, &scanResult, &scanErr);
+
+	auto isPythonPlugin = false;
+	{
+		QFile f(pluginPath);
+		if (f.open(QIODevice::ReadOnly)) {
+			const auto raw = f.read(256 * 1024);
+			const auto hasJsDefine = raw.contains("hg.define(") || raw.contains("hg.define (");
+			if (!hasJsDefine && (
+				raw.contains("from base_plugin import")
+				|| raw.contains("import base_plugin")
+				|| raw.contains("(BasePlugin)")
+				|| raw.contains("from client_utils import")
+				|| raw.contains("from android_utils import")
+				|| raw.contains("def on_plugin_load(self"))) {
+				isPythonPlugin = true;
+			}
+		}
+	}
+
+	const auto scanOk = !isPythonPlugin && hg && hg->scan_file(fsPath, &scanResult, &scanErr);
 	const auto alreadyInstalled = hg && (hg->plugin(metadata.id.toStdString()) != nullptr);
 
-	const auto statusText = scanOk
+	const auto statusText = isPythonPlugin
 		? trText(
-			u"HorusGram Security Shield: passed. Access to auth/2FA, sessions, Telegram 777000 codes, and raw MTProto is blocked."_q,
-			u"Щит безопасности HorusGram: проверка пройдена. Доступ к auth/2FA, сессиям, кодам Telegram (777000) и MTProto заблокирован."_q)
-		: (trText(u"Blocked by HorusGram Security:\n"_q, u"Заблокировано защитой HorusGram:\n"_q)
-			+ QString::fromStdString(scanErr));
+			u"This is an Android Python plugin (exteraGram). HorusGram Desktop runs JavaScript plugins (hg.define). Install this plugin on HorusGram Android."_q,
+			u"Это Python-плагин для Android (exteraGram). HorusGram Desktop запускает JS-плагины (hg.define). Установите этот плагин в HorusGram Android."_q)
+		: (scanOk
+			? trText(
+				u"HorusGram Security Shield: passed. Access to auth/2FA, sessions, Telegram 777000 codes, and raw MTProto is blocked."_q,
+				u"Щит безопасности HorusGram: проверка пройдена. Доступ к auth/2FA, сессиям, кодам Telegram (777000) и MTProto заблокирован."_q)
+			: (trText(u"Blocked by HorusGram Security:\n"_q, u"Заблокировано защитой HorusGram:\n"_q)
+				+ QString::fromStdString(scanErr)));
 
 	box->verticalLayout()->add(
 		object_ptr<Ui::FlatLabel>(

@@ -155,6 +155,19 @@ std::string format_scan_rejection(const SecurityScanResult& scan) {
     return msg;
 }
 
+bool is_python_extera_plugin(std::string_view source) {
+    if (source.find("hg.define(") != std::string_view::npos
+        || source.find("hg.define (") != std::string_view::npos) {
+        return false;
+    }
+    return source.find("from base_plugin import") != std::string_view::npos
+        || source.find("import base_plugin") != std::string_view::npos
+        || source.find("(BasePlugin)") != std::string_view::npos
+        || source.find("from client_utils import") != std::string_view::npos
+        || source.find("from android_utils import") != std::string_view::npos
+        || source.find("def on_plugin_load(self") != std::string_view::npos;
+}
+
 } // namespace
 
 Controller::Controller(Paths paths, Host* host)
@@ -438,6 +451,14 @@ bool Controller::install_from_file(
         if (!parse_metadata(source_to_scan, meta, error)) return false;
     }
 
+    // Reject Android Python exteraGram plugins with a clear message before running JS engine.
+    if (is_python_extera_plugin(source_to_scan)) {
+        if (error) {
+            *error = "This is an Android Python plugin (exteraGram). HorusGram Desktop runs JS plugins (hg.define). Use HorusGram Android for Python plugins.";
+        }
+        return false;
+    }
+
     // Security scan BEFORE copying or executing anything!
     const SecurityScanResult scan = security::scan_plugin_source(source_to_scan);
     if (!scan.allowed) {
@@ -499,6 +520,11 @@ bool Controller::write_plugin_source(std::string_view id, std::string_view sourc
         if (error) *error = "plugin source too large";
         return false;
     }
+    if (is_python_extera_plugin(source)) {
+        if (error) *error = "Android Python plugin (exteraGram) — use HorusGram Android or port to JS (hg.define)";
+        return false;
+    }
+
     const SecurityScanResult scan = security::scan_plugin_source(source);
     if (!scan.allowed) {
         const std::string msg = format_scan_rejection(scan);
@@ -1091,6 +1117,15 @@ bool Controller::load_entry(Entry& entry, std::string* error) {
         entry.record.state = PluginState::Failed;
         entry.record.error = local_error;
         if (error) *error = local_error;
+        return false;
+    }
+
+    if (is_python_extera_plugin(source)) {
+        const std::string msg = "Android Python plugin (exteraGram) — use HorusGram Android or port to JS (hg.define)";
+        entry.record.state = PluginState::Failed;
+        entry.record.enabled = false;
+        entry.record.error = msg;
+        if (error) *error = msg;
         return false;
     }
 
