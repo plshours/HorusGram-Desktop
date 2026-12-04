@@ -105,7 +105,7 @@ bool scan_json_sensitive(const Json& value, std::string_view parent_key, int dep
     if (depth > 32) return false;
 
     if (value.is_number()) {
-        const double num = value.as_number(0.0);
+        const double num = value.as_double(0.0);
         if (std::isfinite(num) && std::fabs(num) < 9e15) {
             const auto id = static_cast<std::int64_t>(num);
             if (is_peer_key(parent_key) && is_protected_peer_id(id)) {
