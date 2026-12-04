@@ -14,6 +14,10 @@
 #include "data/data_file_origin.h"
 #include "data/data_session.h"
 #include "data/stickers/data_stickers_set.h"
+#include "hgpl/controller.h"
+#include "hgpl/hgpl_bridge.h"
+#include "hgpl/security.h"
+#include "lang/lang_instance.h"
 #include "lang/lang_keys.h"
 #include "chat_helpers/stickers_lottie.h"
 #include "history/view/media/history_view_sticker_player.h"
@@ -24,8 +28,10 @@
 #include "styles/style_giveaway.h"
 #include "styles/style_layers.h"
 #include "styles/style_premium.h"
+#include "ui/boxes/confirm_box.h"
 #include "ui/painter.h"
 #include "ui/rect.h"
+#include "ui/toast/toast.h"
 #include "ui/vertical_list.h"
 #include "ui/layers/generic_box.h"
 #include "ui/text/text_utilities.h"
@@ -37,6 +43,7 @@
 
 #include <QPainterPath>
 #include <QRegularExpression>
+#include <filesystem>
 
 
 namespace Ui {
@@ -409,28 +416,72 @@ void FillPluginInfoBox(
 
 	Ui::AddSkip(box->verticalLayout());
 
+	const auto usesRu = Lang::GetInstance().id().startsWith(u"ru"_q)
+		|| Lang::GetInstance().baseId().startsWith(u"ru"_q);
+	const auto trText = [=](const QString &en, const QString &ru) {
+		return usesRu ? ru : en;
+	};
+
+	auto *hg = Hgpl::Controller();
+	auto scanResult = hgpl::SecurityScanResult{};
+	std::string scanErr;
+	const auto fsPath = std::filesystem::path(pluginPath.toStdU16String());
+	const auto scanOk = hg && hg->scan_file(fsPath, &scanResult, &scanErr);
+	const auto alreadyInstalled = hg && (hg->plugin(metadata.id.toStdString()) != nullptr);
+
+	const auto statusText = scanOk
+		? trText(
+			u"HorusGram Security Shield: passed. Access to auth/2FA, sessions, Telegram 777000 codes, and raw MTProto is blocked."_q,
+			u"Щит безопасности HorusGram: проверка пройдена. Доступ к auth/2FA, сессиям, кодам Telegram (777000) и MTProto заблокирован."_q)
+		: (trText(u"Blocked by HorusGram Security:\n"_q, u"Заблокировано защитой HorusGram:\n"_q)
+			+ QString::fromStdString(scanErr));
+
 	box->verticalLayout()->add(
 		object_ptr<Ui::FlatLabel>(
 			box->verticalLayout(),
-			tr::ayu_PluginsNotAvailable(),
+			rpl::single(statusText),
 			st::boxDividerLabel),
 		st::boxRowPadding);
 
 	Ui::AddSkip(box->verticalLayout());
 
-	const auto closeButton = box->addButton(
-		tr::lng_close(),
-		[=] { box->closeBox(); });
+	const auto actionButton = scanOk
+		? box->addButton(
+			rpl::single(alreadyInstalled
+				? trText(u"Reinstall plugin"_q, u"Переустановить плагин"_q)
+				: trText(u"Install plugin"_q, u"Установить плагин"_q)),
+			[=] {
+				auto *ctrl = Hgpl::Controller();
+				if (!ctrl) {
+					box->closeBox();
+					return;
+				}
+				std::string installedId;
+				std::string installErr;
+				if (!ctrl->install_from_file(fsPath, &installedId, &installErr)) {
+					controller->show(Ui::MakeInformBox(
+						trText(u"Installation failed:\n\n"_q, u"Не удалось установить плагин:\n\n"_q)
+						+ QString::fromStdString(installErr)));
+					return;
+				}
+				Ui::Toast::Show(
+					trText(u"Plugin installed: "_q, u"Плагин установлен: "_q)
+					+ QString::fromStdString(installedId));
+				box->closeBox();
+			})
+		: box->addButton(
+			tr::lng_close(),
+			[=] { box->closeBox(); });
 	const auto buttonWidth = box->width()
 		- rect::m::sum::h(st::starrefFooterBox.buttonPadding);
-	closeButton->widthValue() | rpl::filter([=]
+	actionButton->widthValue() | rpl::filter([=]
 	{
-		return (closeButton->widthNoMargins() != buttonWidth);
+		return (actionButton->widthNoMargins() != buttonWidth);
 	}) | rpl::on_next([=]
 					  {
-						  closeButton->resizeToWidth(buttonWidth);
+						  actionButton->resizeToWidth(buttonWidth);
 					  },
-					  closeButton->lifetime());
+					  actionButton->lifetime());
 }
 
 }
