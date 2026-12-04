@@ -17,6 +17,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 // HorusGram includes
 #include "ayu/ayu_settings.h"
+#include "hgpl/hgpl_bridge.h"
 #include "hoursgram/chats/ghost_chats.h"
 
 
@@ -148,6 +149,9 @@ void SendProgressManager::send(const Key &key, int progress) {
 		default: return MTP_sendMessageTypingAction();
 		}
 	}();
+	if (Hgpl::ShouldCancelTyping(_session, key.history->peer)) {
+		return;
+	}
 	const auto requestId = _session->api().request(MTPmessages_SetTyping(
 		MTP_flags(key.topMsgId
 			? MTPmessages_SetTyping::Flag::f_top_msg_id

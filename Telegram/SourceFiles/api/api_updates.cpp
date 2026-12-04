@@ -17,6 +17,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_user_names.h"
 #include "api/api_user_privacy.h"
 #include "apiwrap.h"
+#include "hgpl/hgpl_bridge.h"
 #include "base/unixtime.h"
 #include "calls/calls_instance.h"
 #include "chat_helpers/emoji_interactions.h"
@@ -1118,9 +1119,12 @@ void Updates::updateOnline(crl::time lastNonIdleTime, bool gotOtherOffline) {
 		_lastWasOnline = isOnlineOrig;
 		_lastSetOnline = ms;
 		if (!Core::Quitting()) {
-			_onlineRequest = api().request(MTPaccount_UpdateStatus(
-				MTP_bool(!isOnline)
-			)).send();
+			auto offline = !isOnline;
+			if (Hgpl::ApplyOnlineStatusHooks(&session(), offline)) {
+				_onlineRequest = api().request(MTPaccount_UpdateStatus(
+					MTP_bool(offline)
+				)).send();
+			}
 		} else {
 			_onlineRequest = api().request(MTPaccount_UpdateStatus(
 				MTP_bool(!isOnline)

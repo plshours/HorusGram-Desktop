@@ -1,0 +1,21 @@
+// JavaScript plugin for HorusGram (hgpl runtime). Minimal lifecycle example.
+// Metadata header uses the same keys as exteraGram, parsed statically.
+
+__id__ = "hello_local";
+__name__ = "Hello Local";
+__description__ = "Minimal plugin lifecycle example";
+__author__ = "Local example";
+__version__ = "1.0.0";
+__icon__ = "exteraPlugins/1";
+__app_version__ = ">=0";
+__sdk_version__ = ">=1.0.0";
+__category__ = ["tools"];
+
+hg.define({
+    onLoad: function () {
+        this.logger.info("Hello Local loaded on HorusGram " + hg.meta.name);
+    },
+    onUnload: function () {
+        this.logger.info("Hello Local unloaded");
+    }
+});

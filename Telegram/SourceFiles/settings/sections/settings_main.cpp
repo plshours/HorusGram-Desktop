@@ -105,6 +105,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ayu/ui/settings/settings_customization.h"
 #include "ayu/ui/settings/settings_filters.h"
 #include "ayu/ui/settings/settings_local_nft.h"
+#include "ayu/ui/settings/settings_plugins.h"
 #include "ayu/ui/settings/settings_other.h"
 #include "hoursgram/music/music_window.h"
 #include "hoursgram/code/hm_code.h"
@@ -549,6 +550,12 @@ void BuildGraphiteSectionButtons(SectionBuilder &builder) {
 			}
 		},
 		.keywords = { u"code"_q, u"editor"_q, u"python"_q, u"manul"_q },
+	});
+	builder.addSectionButton({
+		.title = HoursGramLabel(u"Plugins"_q, u"Плагины"_q),
+		.targetSection = AyuPlugins::Id(),
+		.icon = HoursGramIcon(st::hoursgramIconPlugins),
+		.keywords = { u"plugins"_q, u"hgpl"_q, u"security"_q, u"плагины"_q },
 	});
 	builder.addSectionButton({
 		.title = HoursGramLabel(u"Local gifts"_q, u"Локальные подарки"_q),

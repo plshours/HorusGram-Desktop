@@ -1,0 +1,51 @@
+// JavaScript plugin for HorusGram (hgpl runtime). Menu + settings showcase:
+// adds a message-context entry and a full settings page.
+
+__id__ = "menu_demo";
+__name__ = "Menu Demo";
+__description__ = "Adds context-menu entries and a settings showcase";
+__author__ = "HorusGram";
+__version__ = "1.0.0";
+__app_version__ = ">=0";
+__sdk_version__ = ">=1.0.0";
+__category__ = ["tools"];
+
+hg.define({
+    onLoad: function () {
+        var self = this;
+        this.item_id = this.add_menu_item({
+            menu_type: hg.MenuType.MESSAGE_CONTEXT_MENU,
+            text: "Log Message Info",
+            subtext: "Debug helper",
+            icon: "msg_info",
+            item_id: "menu_demo.log_message",
+            priority: 10,
+            onClick: function (context) {
+                var id = context && context.message ? context.message.id : 0;
+                self.logger.info("Clicked message " + id);
+            }
+        });
+    },
+
+    onUnload: function () {
+        if (this.item_id) this.remove_menu_item(this.item_id);
+    },
+
+    createSettings: function () {
+        return [
+            hg.ui.Header({ text: "General" }),
+            hg.ui.Switch({ key: "enabled", text: "Enable feature", default: true }),
+            hg.ui.Selector({
+                key: "mode",
+                text: "Mode",
+                default: 1,
+                items: ["Off", "Balanced", "Aggressive"]
+            }),
+            hg.ui.Input({ key: "label", text: "Label", default: "demo", icon: "msg_edit" }),
+            hg.ui.EditText({ key: "notes", hint: "Free-form notes", multiline: true, max_length: 500 }),
+            hg.ui.Divider({ text: "Read-only" }),
+            hg.ui.Text({ text: "Docs", subtext: "docs/PORTING.md", accent: true }),
+            hg.ui.Text({ text: "Danger", red: true })
+        ];
+    }
+});

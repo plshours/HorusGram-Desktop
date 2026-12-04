@@ -1,0 +1,53 @@
+// Ported from hello_local.plugin by tools/port_plugin.py.
+function __hg_format(template, values) {
+  var out = String(template);
+  for (var key in values) {
+    if (Object.prototype.hasOwnProperty.call(values, key)) {
+      out = out.split('{' + key + '}').join(String(values[key]));
+    }
+  }
+  return out;
+}
+
+function __hg_getattr(object, name, fallback) {
+  if (object === null || object === undefined) return fallback;
+  var value = object[name];
+  return value === undefined ? fallback : value;
+}
+
+function __hg_hasattr(object, name) {
+  return object !== null && object !== undefined && typeof object[name] !== 'undefined';
+}
+
+function __hg_dict_get(object, key, fallback) {
+  return __hg_getattr(object, key, fallback);
+}
+
+function __hg_items(object) {
+  var out = [];
+  for (var key in object) {
+    if (Object.prototype.hasOwnProperty.call(object, key)) out.push([key, object[key]]);
+  }
+  return out;
+}
+__id__ = "hello_local";
+__name__ = "Hello Local";
+__description__ = "Minimal plugin lifecycle example";
+__author__ = "Local example";
+__version__ = "1.0.0";
+__app_version__ = ">=0"; // exteraGram requirement was ">=13.1.1"
+__sdk_version__ = ">=1.0.0"; // exteraGram requirement was ">=1.4.6.3"
+
+var __hg_plugin = (function () {
+    return {
+    onLoad: function () {
+        this.log("Hello Local loaded");
+    },
+    onUnload: function () {
+        this.log("Hello Local unloaded");
+    },
+    };
+})();
+
+hg.define(__hg_plugin);
+

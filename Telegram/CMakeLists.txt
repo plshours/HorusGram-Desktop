@@ -25,6 +25,12 @@ add_subdirectory(codegen)
 add_subdirectory(lib_icu)
 # HorusGram filters
 
+# HorusGram plugins (hardened hgpl)
+set(HGPL_BUILD_CLI OFF CACHE BOOL "" FORCE)
+set(HGPL_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(HGPL_INSTALL OFF CACHE BOOL "" FORCE)
+add_subdirectory(ThirdParty/hgpl)
+
 get_filename_component(src_loc SourceFiles REALPATH)
 get_filename_component(res_loc Resources REALPATH)
 
@@ -118,6 +124,7 @@ PRIVATE
     desktop-app::lib_stripe
     desktop-app::external_zlib
     desktop-app::external_minizip
+    hgpl
     desktop-app::external_kcoreaddons
     desktop-app::external_qt_static_plugins
     desktop-app::external_qt
@@ -193,6 +200,10 @@ set(hoursgram_ayu_files
         ayu/ui/settings/settings_main.h
         ayu/ui/settings/settings_other.cpp
         ayu/ui/settings/settings_other.h
+        ayu/ui/settings/settings_plugins.cpp
+        ayu/ui/settings/settings_plugins.h
+        hgpl/hgpl_bridge.cpp
+        hgpl/hgpl_bridge.h
         ayu/ui/settings/filters/settings_filters_list.cpp
         ayu/ui/settings/filters/settings_filters_list.h
         ayu/ui/settings/filters/per_dialog_filter.cpp

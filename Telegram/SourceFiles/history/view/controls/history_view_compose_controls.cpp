@@ -124,6 +124,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/text/text_options.h"
 #include "ui/text/text_utilities.h"
 #include "ui/widgets/fields/input_field.h"
+#include "ui/widgets/buttons.h"
 #include "ui/widgets/dropdown_menu.h"
 #include "ui/click_handler.h"
 #include "ui/color_int_conversion.h"
@@ -411,7 +412,6 @@ void FieldHeader::init() {
 	) | rpl::on_next([=] {
 		Painter p(this);
 		p.setInactive(_show->paused(Window::GifPauseReason::Any));
-		p.fillRect(rect(), st::historyComposeAreaBg);
 
 		const auto position = st::historyReplyIconPosition;
 		if (_suggestOptions) {
@@ -3104,12 +3104,17 @@ void ComposeControls::init() {
 		AyuSettings::getInstance().showAttachPopupChanges() | rpl::to_empty,
 		AyuSettings::getInstance().showEmojiPopupChanges() | rpl::to_empty,
 		AyuSettings::getInstance().channelBottomButtonChanges() | rpl::to_empty,
-		AyuSettings::getInstance().removeMessageTailChanges() | rpl::to_empty
+		AyuSettings::getInstance().removeMessageTailChanges() | rpl::to_empty,
+		AyuSettings::getInstance().clientThemeChanges() | rpl::to_empty
 	) | rpl::on_next([=] {
+		updateAttachBotsMenu();
 		updateSendButtonType();
 		updateControlsVisibility();
+		updateHeight();
 		updateControlsGeometry(_wrap->size());
+		updateOuterGeometry(_wrap->geometry());
 		orderControls();
+		_wrap->update();
 	}, _wrap->lifetime());
 
 	AyuSettings::getInstance().translationProviderChanges(
@@ -4516,7 +4521,8 @@ void ComposeControls::initWriteRestriction() {
 	}, _writeRestricted->lifetime());
 	_writeRestricted->resize(
 		_writeRestricted->width(),
-		_st.send.inner.height);
+		_st.send.inner.height
+			+ (!_backgroundRect ? st::historyComposeAreaMargin : 0));
 	const auto background = [=](QPainter &p, QRect clip) {
 		paintBackground(p, _writeRestricted->rect(), clip);
 	};
@@ -5153,17 +5159,27 @@ void ComposeControls::updateControlsGeometry(QSize size) {
 	// (_attachDocument|_attachPhoto) _field (_ttlInfo) (_scheduled) (_silent|_botCommandStart) _tabbedSelectorToggle _send
 
 	const auto &settings = AyuSettings::getInstance();
+	const auto floating = !_backgroundRect;
+	const auto graphite = floating && Ui::HoursGramGraphite();
+	const auto margin = floating ? st::historyComposeAreaMargin : 0;
 
 	const auto oldComposeHeight = composeFieldHeight();
 	const auto commentsShown = _commentsShown
 		&& !_commentsShown->isHidden();
 	const auto giftToUser = _giftToUser
 		&& !_giftToUser->isHidden();
+	const auto hasLeftControl = graphite
+		? ((!_tabbedSelectorToggle->isHidden()
+			&& settings.showEmojiButtonInMessageField())
+			|| (_botKeyboardHide != nullptr)
+			|| (_sendAs != nullptr))
+		: ((_attachToggle && settings.showAttachButtonInMessageField())
+			|| (_sendAs != nullptr));
 	const auto fieldWidth = size.width()
 		- (commentsShown
 			? (_commentsShown->width() + _st.commentsSkip)
 			: 0)
-		- (((_attachToggle && settings.showAttachButtonInMessageField()) || _sendAs) ? _st.padding.left() : _st.fieldLeft)
+		- (hasLeftControl ? _st.padding.left() : _st.fieldLeft)
 		- (_botMenu
 			? (st::historyBotMenuSkip + _botMenu->width())
 			: 0)
@@ -5212,32 +5228,46 @@ void ComposeControls::updateControlsGeometry(QSize size) {
 		}
 	}
 
-	const auto buttonsTop = size.height() - _st.attach.height;
+	const auto bottom = size.height() - margin;
+	const auto buttonsTop = bottom - _st.attach.height;
 
 	auto left = 0;
 	if (commentsShown) {
 		_commentsShown->moveToLeft(left, buttonsTop);
 		left += _commentsShown->width() + _st.commentsSkip;
 	}
-	left += (_attachToggle || _sendAs) ? _st.padding.left() : _st.fieldLeft;
+	left += hasLeftControl ? _st.padding.left() : _st.fieldLeft;
 	if (_botMenu) {
 		const auto skip = st::historyBotMenuSkip;
 		_botMenu->moveToLeft(left + skip, buttonsTop + skip);
 		left += skip + _botMenu->width();
 	}
-	if (_replaceMedia) {
-		_replaceMedia->moveToLeft(left, buttonsTop);
-	}
-	if (_attachToggle && settings.showAttachButtonInMessageField()) {
-		_attachToggle->moveToLeft(left, buttonsTop);
-		left += _attachToggle->width();
+	if (graphite) {
+		_tabbedSelectorToggle->moveToLeft(left, buttonsTop);
+		if (_botKeyboardHide) {
+			_botKeyboardHide->moveToLeft(left, buttonsTop);
+		}
+		if (!_tabbedSelectorToggle->isHidden()
+			&& settings.showEmojiButtonInMessageField()) {
+			left += _tabbedSelectorToggle->width();
+		} else if (_botKeyboardHide) {
+			left += _botKeyboardHide->width();
+		}
+	} else {
+		if (_replaceMedia) {
+			_replaceMedia->moveToLeft(left, buttonsTop);
+		}
+		if (_attachToggle && settings.showAttachButtonInMessageField()) {
+			_attachToggle->moveToLeft(left, buttonsTop);
+			left += _attachToggle->width();
+		}
 	}
 	if (_sendAs) {
 		_sendAs->moveToLeft(left, buttonsTop);
 		left += _sendAs->width();
 	}
 	const auto fieldHeight = composeFieldHeight();
-	const auto fieldTop = size.height() - _st.padding.bottom() - fieldHeight;
+	const auto fieldTop = bottom - _st.padding.bottom() - fieldHeight;
 	_field->moveToLeft(left, fieldTop);
 	if (_richDraftPreview) {
 		_richDraftPreview->moveToLeft(left, fieldTop);
@@ -5247,9 +5277,9 @@ void ComposeControls::updateControlsGeometry(QSize size) {
 		_fieldDisabled->moveToLeft(left, fieldTop);
 	}
 
-	_header->resizeToWidth(size.width());
+	_header->resizeToWidth(std::max(0, size.width() - 2 * margin));
 	_header->moveToLeft(
-		0,
+		margin,
 		fieldTop - _st.padding.top() - _header->height());
 
 	auto right = 0;
@@ -5264,10 +5294,22 @@ void ComposeControls::updateControlsGeometry(QSize size) {
 		_editStars->moveToRight(right, buttonsTop);
 		right += _editStars->width();
 	}
-	_tabbedSelectorToggle->moveToRight(right, buttonsTop);
-	if (!_tabbedSelectorToggle->isHidden()
-		&& settings.showEmojiButtonInMessageField()) {
-		right += _tabbedSelectorToggle->width();
+	if (graphite) {
+		if (_replaceMedia) {
+			_replaceMedia->moveToRight(right, buttonsTop);
+		}
+		if (_attachToggle) {
+			_attachToggle->moveToRight(right, buttonsTop);
+			if (settings.showAttachButtonInMessageField()) {
+				right += _attachToggle->width();
+			}
+		}
+	} else {
+		_tabbedSelectorToggle->moveToRight(right, buttonsTop);
+		if (!_tabbedSelectorToggle->isHidden()
+			&& settings.showEmojiButtonInMessageField()) {
+			right += _tabbedSelectorToggle->width();
+		}
 	}
 	if (_like) {
 		using Type = Controls::WriteRestrictionType;
@@ -5296,7 +5338,7 @@ void ComposeControls::updateControlsGeometry(QSize size) {
 		_botKeyboardShow->moveToRight(right, buttonsTop);
 		right += _botKeyboardShow->width();
 	}
-	if (_botKeyboardHide) {
+	if (_botKeyboardHide && !graphite) {
 		_botKeyboardHide->moveToRight(right, buttonsTop);
 		right += _botKeyboardHide->width();
 	}
@@ -5327,7 +5369,7 @@ void ComposeControls::updateControlsGeometry(QSize size) {
 	_voiceRecordBar->resizeToWidth(size.width());
 	_voiceRecordBar->moveToLeft(
 		0,
-		size.height() - _voiceRecordBar->height());
+		bottom - _voiceRecordBar->height());
 }
 
 void ComposeControls::updateControlsVisibility() {
@@ -5461,11 +5503,14 @@ void ComposeControls::updateDiscardRichDraftGeometry() {
 	if (_discardRichDraft->isHidden()) {
 		return;
 	}
-	const auto width = _attachToggle
-		? _attachToggle->width()
+	const auto leftBtn = (!_backgroundRect && Ui::HoursGramGraphite())
+		? static_cast<QWidget*>(_tabbedSelectorToggle)
+		: static_cast<QWidget*>(_attachToggle);
+	const auto width = leftBtn
+		? leftBtn->width()
 		: _discardRichDraft->width();
-	const auto left = _attachToggle
-		? _attachToggle->x()
+	const auto left = leftBtn
+		? leftBtn->x()
 		: _richDraftPreview->x();
 	const auto x = left + (width - _discardRichDraft->width()) / 2;
 	const auto y = _richDraftPreview->y()
@@ -5477,7 +5522,10 @@ void ComposeControls::updateAiButtonGeometry() {
 	if (_aiButton->isHidden()) {
 		return;
 	}
-	const auto anchorLeft = _attachToggle ? _attachToggle->x() : _field->x();
+	const auto leftBtn = (!_backgroundRect && Ui::HoursGramGraphite())
+		? static_cast<QWidget*>(_tabbedSelectorToggle)
+		: static_cast<QWidget*>(_attachToggle);
+	const auto anchorLeft = leftBtn ? leftBtn->x() : _field->x();
 	const auto x = anchorLeft - st::historyAiComposeButtonPosition.x();
 	const auto y = _field->y() + st::historyAiComposeButtonPosition.y();
 	_aiButton->move(x, y);
@@ -5511,7 +5559,10 @@ void ComposeControls::updateSendAsFileGeometry() {
 	if (!_sendAsFile || _sendAsFile->isHidden()) {
 		return;
 	}
-	const auto anchorLeft = _attachToggle ? _attachToggle->x() : _field->x();
+	const auto leftBtn = (!_backgroundRect && Ui::HoursGramGraphite())
+		? static_cast<QWidget*>(_tabbedSelectorToggle)
+		: static_cast<QWidget*>(_attachToggle);
+	const auto anchorLeft = leftBtn ? leftBtn->x() : _field->x();
 	const auto x = anchorLeft - st::historyAiComposeButtonPosition.x();
 	const auto y = _field->y() + st::historyAiComposeButtonPosition.y();
 	_sendAsFile->move(x, y);
@@ -5728,12 +5779,23 @@ void ComposeControls::updateOuterGeometry(QRect rect) {
 	if (_inlineResults) {
 		_inlineResults->moveBottom(rect.y());
 	}
-	const auto bottom = rect.y() + rect.height() - _st.attach.height;
+	const auto floating = !_backgroundRect;
+	const auto graphite = floating && Ui::HoursGramGraphite();
+	const auto margin = floating ? st::historyComposeAreaMargin : 0;
+	const auto bottom = rect.y() + rect.height() - margin - _st.attach.height;
 	if (_tabbedPanel) {
-		_tabbedPanel->moveBottomRight(bottom, rect.x() + rect.width());
+		_tabbedPanel->moveBottomRight(
+			bottom,
+			graphite
+				? (rect.x() + _tabbedPanel->width())
+				: (rect.x() + rect.width()));
 	}
 	if (_attachBotsMenu) {
-		_attachBotsMenu->moveToLeft(0, bottom - _attachBotsMenu->height());
+		if (graphite) {
+			_attachBotsMenu->moveToRight(0, bottom - _attachBotsMenu->height());
+		} else {
+			_attachBotsMenu->moveToLeft(0, bottom - _attachBotsMenu->height());
+		}
 	}
 	if (_aiTooltipManager) {
 		_aiTooltipManager->updateGeometry();
@@ -5858,8 +5920,10 @@ void ComposeControls::updateAttachBotsMenu() {
 	if (!_attachBotsMenu) {
 		return;
 	}
-	_attachBotsMenu->setOrigin(
-		Ui::PanelAnimation::Origin::BottomLeft);
+	const auto graphite = !_backgroundRect && Ui::HoursGramGraphite();
+	_attachBotsMenu->setOrigin(graphite
+		? Ui::PanelAnimation::Origin::BottomRight
+		: Ui::PanelAnimation::Origin::BottomLeft);
 	if (!ChatHelpers::ShowPanelOnClick()) {
 		_attachToggle->installEventFilter(_attachBotsMenu.get());
 	}
@@ -5888,7 +5952,45 @@ void ComposeControls::paintBackground(QPainter &p, QRect full, QRect clip) {
 		}
 		p.drawRoundedRect(full, _st.radius, _st.radius);
 	} else {
-		p.fillRect(clip, _st.bg);
+		auto hq = PainterHighQualityEnabler(p);
+		const auto margin = st::historyComposeAreaMargin;
+		const auto inner = full.width() - 2 * margin;
+		const auto backh = full.height() - margin;
+		if (inner > 0 && backh > 0) {
+			const auto rowHeight = std::min(
+				composeFieldHeight()
+					+ _st.padding.top()
+					+ _st.padding.bottom(),
+				backh);
+			const auto rowTop = backh - rowHeight;
+			p.setPen(Qt::NoPen);
+			if (_header->isDisplayed() && backh > rowHeight) {
+				const auto radius = std::min(
+					st::historyComposeAreaRadius,
+					backh / 2);
+				p.setBrush(st::historyReplyBg);
+				p.drawRoundedRect(
+					QRect(margin, 0, inner, backh),
+					radius,
+					radius);
+			}
+			const auto pillRadius = (st::historyComposeField.heightMin
+				+ 2 * st::historySendPadding) / 2;
+			const auto radius = std::min(
+				Ui::HoursGramGraphite()
+					? pillRadius
+					: st::historyComposeFieldRadius,
+				rowHeight / 2);
+			p.setBrush((_field->isHidden()
+				&& !fieldDisabledShown()
+				&& !shouldShowRichDraftPreview())
+				? st::historyReplyBg->c
+				: _st.bg->c);
+			p.drawRoundedRect(
+				QRect(margin, rowTop, inner, rowHeight),
+				radius,
+				radius);
+		}
 	}
 }
 
@@ -5994,10 +6096,12 @@ int ComposeControls::composeFieldHeight() const {
 }
 
 void ComposeControls::updateHeight() {
+	const auto margin = !_backgroundRect ? st::historyComposeAreaMargin : 0;
 	const auto height = (_header->isDisplayed() ? _header->height() : 0)
 		+ _st.padding.top()
 		+ composeFieldHeight()
-		+ _st.padding.bottom();
+		+ _st.padding.bottom()
+		+ margin;
 	if (height != _wrap->height()) {
 		_wrap->resize(_wrap->width(), height);
 	}

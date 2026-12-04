@@ -44,6 +44,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_user_privacy.h"
 #include "api/api_views.h"
 #include "api/api_websites.h"
+#include "hgpl/hgpl_bridge.h"
 #include "base/call_delayed.h"
 #include "base/random.h"
 #include "base/unixtime.h"
@@ -4870,6 +4871,19 @@ void ApiWrap::sendRichMessage(
 void ApiWrap::sendMessage(
 		MessageToSend &&message,
 		std::optional<MsgId> localMessageId) {
+	{
+		auto textModified = false;
+		if (!Hgpl::ApplySendMessageHooks(
+				_session,
+				message.action.history->peer,
+				message.textWithTags.text,
+				textModified)) {
+			return;
+		}
+		if (textModified) {
+			message.textWithTags.tags.clear();
+		}
+	}
 	applyGhostScheduling(_session, message.action.options);
 	const auto clearReplyTo = prependPseudoReply(message);
 

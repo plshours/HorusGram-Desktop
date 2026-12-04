@@ -1,0 +1,96 @@
+// Ported from settings_demo.plugin by tools/port_plugin.py.
+function __hg_format(template, values) {
+  var out = String(template);
+  for (var key in values) {
+    if (Object.prototype.hasOwnProperty.call(values, key)) {
+      out = out.split('{' + key + '}').join(String(values[key]));
+    }
+  }
+  return out;
+}
+
+function __hg_getattr(object, name, fallback) {
+  if (object === null || object === undefined) return fallback;
+  var value = object[name];
+  return value === undefined ? fallback : value;
+}
+
+function __hg_hasattr(object, name) {
+  return object !== null && object !== undefined && typeof object[name] !== 'undefined';
+}
+
+function __hg_dict_get(object, key, fallback) {
+  return __hg_getattr(object, key, fallback);
+}
+
+function __hg_items(object) {
+  var out = [];
+  for (var key in object) {
+    if (Object.prototype.hasOwnProperty.call(object, key)) out.push([key, object[key]]);
+  }
+  return out;
+}
+__id__ = "settings_demo";
+__name__ = "Settings Demo";
+__description__ = "Every documented setting type and callback, for converter coverage";
+__author__ = "hgpl tests";
+__version__ = "1.2.0";
+__icon__ = "exteraPlugins/4";
+__category__ = ["tools", "chats"];
+__app_version__ = ">=0"; // exteraGram requirement was ">=12.5.1"
+__sdk_version__ = ">=1.0.0"; // exteraGram requirement was ">=1.4.4.3"
+
+var __hg_plugin = (function () {
+    var TYPING = ["TL_messages_setTyping"];
+    return {
+    onLoad: function () {
+        for (var __i1 = 0; __i1 < TYPING.length; __i1++) {
+            var request = TYPING[__i1];
+            this.add_hook(request, {match_substring: false, priority: 2});
+        }
+        this.add_on_send_message_hook(4);
+        this.item_id = this.add_menu_item({menu_type: hg.MenuType.PROFILE_ACTION_MENU, text: "Demo", subtext: "Settings demo", icon: "msg_info", priority: 3, on_click: this.on_menu_click});
+        this.logger.info("Settings Demo loaded for %s", "account");
+    },
+    onUnload: function () {
+        this.logger.info("Settings Demo unloaded");
+    },
+    onAppEvent: function (event_type) {
+        if ((event_type === hg.AppEvent.RESUME)) {
+            this.set_setting("resumed", true, false);
+        }
+    },
+    on_menu_click: function (context) {
+        this.logger.info("menu clicked: " + String(list(Object.keys(context))));
+    },
+    _nested: function () {
+        return [hg.ui.Header({text: "Nested"}), hg.ui.Text({text: "Inner row"})];
+    },
+    _on_switch: function (value) {
+        this.logger.info("switch -> " + String(value));
+    },
+    createSettings: function () {
+        return [hg.ui.Header({text: "General"}), hg.ui.Switch({key: "enabled", text: "Enabled", default: true, on_change: this._on_switch}), hg.ui.Selector({key: "mode", text: "Mode", default: 1, items: ["One", "Two", "Three"]}), hg.ui.Input({key: "template", text: "Template", default: "Hi, {name}!"}), hg.ui.EditText({key: "notes", hint: "Notes", multiline: true, max_length: 300}), hg.ui.Divider({text: "More"}), hg.ui.Text({text: "Nested page", create_sub_fragment: this._nested}), hg.ui.Text({text: "Danger", red: true}), hg.ui.Custom({factory: null})];
+    },
+    onSendMessageHook: function (account, params) {
+        var text = params.message;
+        if ((typeof text === "string" && text.indexOf(".demo") === 0)) {
+            var name = text.substring(".demo".length).trim();
+            var template = this.get_setting("template", "Hi, {name}!");
+            params.message = __hg_format(template, {name: name});
+            return {strategy: hg.HookStrategy.MODIFY, params: params};
+        }
+        return {};
+    },
+    preRequestHook: function (request_name, account, request) {
+        if ((TYPING.indexOf(request_name) !== -1)) {
+            this.logger.info("blocking %s", request_name);
+            return {strategy: hg.HookStrategy.CANCEL};
+        }
+        return {};
+    },
+    };
+})();
+
+hg.define(__hg_plugin);
+

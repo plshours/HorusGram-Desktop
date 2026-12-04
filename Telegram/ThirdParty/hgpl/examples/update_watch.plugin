@@ -1,0 +1,30 @@
+// JavaScript plugin for HorusGram (hgpl runtime). Watches incoming updates:
+// logs every new message that arrives while it is enabled.
+
+__id__ = "update_watch";
+__name__ = "Update Watch";
+__description__ = "Logs TL_updateNewMessage as messages arrive";
+__author__ = "HorusGram";
+__version__ = "1.0.0";
+__app_version__ = ">=0";
+__sdk_version__ = ">=1.0.0";
+__category__ = ["tools"];
+
+hg.define({
+    onLoad: function () {
+        this.add_hook("TL_updateNewMessage");
+        this.logger.info("Update Watch loaded");
+    },
+
+    onUpdateHook: function (updateName, account, update) {
+        var message = update && update.message ? update.message : null;
+        if (message) {
+            this.logger.info(
+                "new message " + message.id + " in peer " + message.peer
+                + ": " + (message.text || ""));
+        } else {
+            this.logger.info("update " + updateName);
+        }
+        return null;
+    }
+});

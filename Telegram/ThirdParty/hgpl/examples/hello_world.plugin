@@ -1,0 +1,63 @@
+// JavaScript plugin for HorusGram (hgpl runtime). Port of the exteraGram first-plugin guide:
+// ".hello Alice" in the composer becomes the configured greeting.
+
+__id__ = "hello_world";
+__name__ = "Hello World";
+__description__ = "Rewrites .hello commands into a friendly message";
+__author__ = "HorusGram port";
+__version__ = "1.0.0";
+__icon__ = "exteraPlugins/1";
+__app_version__ = ">=0";
+__sdk_version__ = ">=1.0.0";
+__category__ = ["chats"];
+
+var DEFAULT_TEMPLATE = "Hello, {name}!";
+
+hg.define({
+    onLoad: function () {
+        this.add_on_send_message_hook();
+        this.logger.info("Hello World plugin loaded");
+    },
+
+    createSettings: function () {
+        return [
+            hg.ui.Header({ text: "Hello World" }),
+            hg.ui.Input({
+                key: "template",
+                text: "Greeting template",
+                default: DEFAULT_TEMPLATE,
+                subtext: "Use {name} where the entered name should appear.",
+                icon: "msg_edit"
+            }),
+            hg.ui.Text({
+                text: "Example",
+                subtext: ".hello Alice -> Hello, Alice!",
+                icon: "msg_info"
+            })
+        ];
+    },
+
+    onSendMessageHook: function (account, params) {
+        if (typeof params.message !== "string") return null;
+
+        var raw = params.message.replace(/^\s+|\s+$/g, "");
+        if (raw.indexOf(".hello") !== 0) return null;
+
+        var parts = raw.split(" ");
+        var name = parts.length > 1 ? raw.slice(parts[0].length).replace(/^\s+|\s+$/g, "") : "";
+
+        if (!name) {
+            params.message = "Usage: .hello <name>";
+            return { strategy: hg.HookStrategy.MODIFY, params: params };
+        }
+
+        var template = this.get_setting("template", DEFAULT_TEMPLATE);
+        try {
+            params.message = template.split("{name}").join(name);
+        } catch (error) {
+            params.message = "Template must contain a {name} placeholder.";
+        }
+
+        return { strategy: hg.HookStrategy.MODIFY, params: params };
+    }
+});

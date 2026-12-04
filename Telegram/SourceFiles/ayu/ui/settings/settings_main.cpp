@@ -18,6 +18,7 @@
 #include "ayu/ui/settings/settings_filters.h"
 #include "ayu/ui/settings/settings_general.h"
 #include "ayu/ui/settings/settings_other.h"
+#include "ayu/ui/settings/settings_plugins.h"
 #include "core/version.h"
 #include "lang/lang_instance.h"
 #include "settings/settings_builder.h"
@@ -150,6 +151,11 @@ void BuildCategories(SectionBuilder &builder) {
 			u"Настройки дизайна HorusGram"_q),
 		.targetSection = AyuCustomization::Id(),
 		.icon = { &st::menuIconFont },
+	});
+	builder.addSectionButton({
+		.title = Label(u"Plugins"_q, u"Плагины"_q),
+		.targetSection = AyuPlugins::Id(),
+		.icon = { &st::menuIconManage },
 	});
 	builder.addSectionButton({
 		.title = Label(u"Local gifts"_q, u"Локальные подарки"_q),

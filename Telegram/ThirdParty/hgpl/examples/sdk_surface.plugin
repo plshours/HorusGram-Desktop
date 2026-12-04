@@ -1,0 +1,117 @@
+// sdk_surface — exercises the full ported exteraGram SDK surface on HorusGram.
+// Every call here has a named counterpart in docs/EXTERA-SDK-MAP.md.
+__id__ = "sdk_surface";
+__name__ = "SDK Surface";
+__description__ = "Touches settings, menus, client, assets, strings and logger";
+__author__ = "hgpl";
+__version__ = "1.1.0";
+__icon__ = "exteraPlugins/2";
+__category__ = ["tools"];
+__app_version__ = ">=0";
+__sdk_version__ = ">=1.0.0";
+
+hg.define({
+    onLoad: function () {
+        var self = this;
+
+        // Outgoing message hook with priority; event hook with substring matching.
+        self.add_on_send_message_hook(5);
+        self.add_hook("TL_messages_", { match_substring: true, priority: 3 });
+
+        // hg.meta mirrors the static header block.
+        self.set_setting("meta_icon", hg.meta.icon);
+        self.set_setting("meta_category", hg.meta.category);
+
+        // elyxcore.localization / Strings analogue.
+        hg.strings.add("ru", { greet: "привет" });
+        hg.strings.add("*", { greet: "hello" });
+        self.set_setting("greet", hg.strings.get("greet"));
+        self.set_setting("locale", hg.strings.locale());
+
+        // client(account).run_on_queue(fn) — deferred onto the host loop.
+        hg.client(7).runOnQueue(function () {
+            self.set_setting("queued", true);
+            self.logger.info("queued for account=%d", 7);
+        });
+
+        hg.ui.toast("SDK surface loaded");
+        hg.ui.alert("SDK Surface", "loaded");
+
+        // Menu row uses the exteraGram snake_case descriptor.
+        self.menu_id = self.add_menu_item({
+            menu_type: hg.MenuType.MESSAGE_CONTEXT_MENU,
+            text: "SDK Surface",
+            subtext: "ported contract",
+            icon: "msg_info",
+            priority: 4,
+            on_click: function (context) {
+                self.logger.info("menu click keys=%j", context ? Object.keys(context) : []);
+            }
+        });
+
+        hg.log.dump({ dump: true, count: 3 });
+    },
+
+    onUnload: function () {
+        this.logger.info("sdk_surface unloaded");
+    },
+
+    onAppEvent: function (event) {
+        this.set_setting("last_event", event);
+    },
+
+    createSettings: function () {
+        var self = this;
+        return [
+            hg.ui.Header({ text: "General" }),
+            hg.ui.Switch({
+                key: "enabled",
+                text: "Enabled",
+                default: true,
+                subtext: "Long press logs a line",
+                icon: "msg_settings",
+                link_alias: "sdk_enabled",
+                on_change: function (value) { self.logger.info("switch=%s", value); },
+                on_long_click: function () { self.logger.info("long press"); }
+            }),
+            hg.ui.Input({
+                key: "template",
+                text: "Template",
+                default: "Hi, {name}!",
+                subtext: "Used by .sdk <name>"
+            }),
+            hg.ui.Text({
+                text: "Nested page",
+                icon: "msg_arrow_forward",
+                create_sub_fragment: function () {
+                    return [
+                        hg.ui.Header({ text: "Nested" }),
+                        hg.ui.Text({ text: "Inside the sub-page" })
+                    ];
+                }
+            }),
+            hg.ui.EditText({
+                key: "notes",
+                hint: "Notes",
+                multiline: true,
+                max_length: 500
+            }),
+            hg.ui.Divider({ text: "Custom" }),
+            hg.ui.Custom({
+                text: "Custom row",
+                factory: function () { return { kind: "row", text: "custom" }; }
+            })
+        ];
+    },
+
+    onSendMessageHook: function (account, params) {
+        if (typeof params.message !== "string") return null;
+        var text = params.message.trim();
+        if (text.indexOf(".sdk") !== 0) return null;
+
+        var template = this.get_setting("template", "Hi, {name}!");
+        var name = text.substring(4).trim();
+        params.message = template.replace("{name}", name);
+        return { strategy: hg.HookStrategy.MODIFY, params: params };
+    }
+});

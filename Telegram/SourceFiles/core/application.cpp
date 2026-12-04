@@ -127,6 +127,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ayu/features/streamer_mode/streamer_mode.h"
 #include "hoursgram/chats/status_schedule.h"
 #include "hoursgram/proxy/ws_proxy.h"
+#include "hgpl/hgpl_bridge.h"
 
 
 namespace Core {
@@ -299,6 +300,7 @@ void Application::closeAdditionalWindows() {
 }
 
 Application::~Application() {
+	Hgpl::Stop();
 	HoursGram::Proxy::StopWsProxy();
 
 	if (_savedWindows) {
@@ -409,6 +411,7 @@ void Application::run() {
 	startShortcuts();
 	HoursGram::Customization::StartCustomCursor();
 	HoursGram::Customization::StartMenuAttention();
+	Hgpl::Start();
 	startEmojiImageLoader();
 	startSystemDarkModeViewer();
 	Media::Player::start(_audio.get());
