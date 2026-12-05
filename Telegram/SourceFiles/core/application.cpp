@@ -128,6 +128,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "hoursgram/chats/status_schedule.h"
 #include "hoursgram/proxy/ws_proxy.h"
 #include "hgpl/hgpl_bridge.h"
+#include "hoursgram/afk/afk_responder.h"
 
 
 namespace Core {
@@ -412,6 +413,7 @@ void Application::run() {
 	HoursGram::Customization::StartCustomCursor();
 	HoursGram::Customization::StartMenuAttention();
 	Hgpl::Start();
+	HoursGram::Afk::StartActivityMonitor();
 	startEmojiImageLoader();
 	startSystemDarkModeViewer();
 	Media::Player::start(_audio.get());

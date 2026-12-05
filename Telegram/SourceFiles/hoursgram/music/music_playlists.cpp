@@ -47,6 +47,18 @@ constexpr auto kMaxTracks = 5000;
 	if (!track.performer.isEmpty()) {
 		result.insert(u"performer"_q, track.performer);
 	}
+	if (!track.artworkUrl.isEmpty()) {
+		result.insert(u"artworkUrl"_q, track.artworkUrl);
+	}
+	if (!track.externalSource.isEmpty()) {
+		result.insert(u"externalSource"_q, track.externalSource);
+	}
+	if (!track.externalId.isEmpty()) {
+		result.insert(u"externalId"_q, track.externalId);
+	}
+	if (track.durationMs > 0) {
+		result.insert(u"durationMs"_q, track.durationMs);
+	}
 	return result;
 }
 
@@ -57,6 +69,10 @@ constexpr auto kMaxTracks = 5000;
 	result.msgId = MsgId(int64(Read64(object.value(u"msg"_q))));
 	result.title = object.value(u"title"_q).toString();
 	result.performer = object.value(u"performer"_q).toString();
+	result.artworkUrl = object.value(u"artworkUrl"_q).toString();
+	result.externalSource = object.value(u"externalSource"_q).toString();
+	result.externalId = object.value(u"externalId"_q).toString();
+	result.durationMs = object.value(u"durationMs"_q).toInt();
 	return result;
 }
 
@@ -94,6 +110,9 @@ void Playlists::load() {
 			auto playlist = Playlist();
 			playlist.id = Read64(object.value(u"id"_q));
 			playlist.title = object.value(u"title"_q).toString();
+			playlist.artworkUrl = object.value(u"artworkUrl"_q).toString();
+			playlist.sourceUrl = object.value(u"sourceUrl"_q).toString();
+			playlist.sourcePlatform = object.value(u"sourcePlatform"_q).toString();
 			if (!playlist.id || playlist.title.isEmpty()) {
 				continue;
 			}
@@ -130,6 +149,15 @@ void Playlists::save() {
 			auto object = QJsonObject();
 			object.insert(u"id"_q, Write64(playlist.id));
 			object.insert(u"title"_q, playlist.title);
+			if (!playlist.artworkUrl.isEmpty()) {
+				object.insert(u"artworkUrl"_q, playlist.artworkUrl);
+			}
+			if (!playlist.sourceUrl.isEmpty()) {
+				object.insert(u"sourceUrl"_q, playlist.sourceUrl);
+			}
+			if (!playlist.sourcePlatform.isEmpty()) {
+				object.insert(u"sourcePlatform"_q, playlist.sourcePlatform);
+			}
 			object.insert(u"tracks"_q, tracks);
 			array.append(object);
 		}
@@ -191,6 +219,33 @@ uint64 Playlists::create(UserId account, const QString &title) {
 	}
 	const auto id = ++_lastId;
 	list.push_back({ .id = id, .title = title });
+	save();
+	return id;
+}
+
+uint64 Playlists::createImported(
+		UserId account,
+		const QString &title,
+		const QString &artworkUrl,
+		const QString &sourceUrl,
+		const QString &sourcePlatform,
+		std::vector<PlaylistTrack> tracks) {
+	auto &list = _data[account.bare];
+	if (int(list.size()) >= kMaxPlaylists) {
+		return 0;
+	}
+	const auto id = ++_lastId;
+	if (int(tracks.size()) > kMaxTracks) {
+		tracks.resize(kMaxTracks);
+	}
+	list.push_back(Playlist{
+		.id = id,
+		.title = title.isEmpty() ? u"Imported Playlist"_q : title,
+		.artworkUrl = artworkUrl,
+		.sourceUrl = sourceUrl,
+		.sourcePlatform = sourcePlatform,
+		.tracks = std::move(tracks),
+	});
 	save();
 	return id;
 }

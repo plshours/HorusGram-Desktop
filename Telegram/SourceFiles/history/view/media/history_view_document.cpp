@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/media/history_view_document.h"
 
+#include "hoursgram/transcribe/voice_transcriber.h"
+
 #include "api/api_transcribes.h"
 #include "apiwrap.h"
 #include "base/random.h"
@@ -512,11 +514,12 @@ QSize Document::countOptimalSize() {
 			|| IsHostedInstantViewMedia(_parent)
 			|| _realParent->isScheduled()
 			|| _realParent->isAdminLogEntry()
-			|| (!session->premium()
-				&& !transcribes->freeFor(_realParent)
-				&& !transcribes->trialsSupport())
-			|| (!session->premium()
-				&& _data->duration() > transcribes->trialsMaxLengthMs())) {
+			|| (!HoursGram::Transcribe::IsEnabled()
+				&& ((!session->premium()
+					&& !transcribes->freeFor(_realParent)
+					&& !transcribes->trialsSupport())
+				|| (!session->premium()
+					&& _data->duration() > transcribes->trialsMaxLengthMs())))) {
 			voice->transcribe = nullptr;
 			voice->transcribeText = {};
 		} else {

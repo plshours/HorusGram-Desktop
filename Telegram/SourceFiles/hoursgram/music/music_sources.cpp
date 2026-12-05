@@ -77,7 +77,12 @@ constexpr auto kUserAgent = "HoursGram Desktop "
 			|| host.endsWith(u".mzstatic.com"_q)
 			|| host.endsWith(u".dzcdn.net"_q)
 			|| host.endsWith(u".sndcdn.com"_q)
-			|| host.endsWith(u".soundcloud.cloud"_q));
+			|| host.endsWith(u".soundcloud.cloud"_q)
+			|| host.endsWith(u".scdn.co"_q)
+			|| host == u"i.ytimg.com"_q
+			|| host == u"lh3.googleusercontent.com"_q
+			|| host == u"avatars.yandex.net"_q
+			|| host.endsWith(u".userapi.com"_q));
 }
 
 // Addresses of covers come inside the answers of the platforms. Only https

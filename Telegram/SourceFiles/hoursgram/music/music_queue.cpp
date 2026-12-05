@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "hoursgram/music/music_queue.h"
+#include "hoursgram/music/music_wave.h"
 
 #include "base/random.h"
 #include "base/unixtime.h"
@@ -153,6 +154,7 @@ void Queue::playAt(int index, int direction, int attemptsLeft) {
 	_index = index;
 	const auto generation = ++_generation;
 	const auto &track = _tracks[index];
+	PersonalWave::Instance().recordPlay(track);
 	if (track.resolved()) {
 		_resolving = false;
 		_current = track.audio;

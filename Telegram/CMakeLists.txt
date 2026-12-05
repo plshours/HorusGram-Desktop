@@ -1522,6 +1522,8 @@ PRIVATE
     hoursgram/code/hm_code.h
     hoursgram/chats/copy_media.cpp
     hoursgram/chats/copy_media.h
+    hoursgram/afk/afk_responder.cpp
+    hoursgram/afk/afk_responder.h
     hoursgram/chats/event_cards.cpp
     hoursgram/chats/event_cards.h
     hoursgram/chats/ghost_chats.cpp
@@ -1554,8 +1556,12 @@ PRIVATE
     hoursgram/index/peer_index.h
     hoursgram/music/music_common.cpp
     hoursgram/music/music_common.h
+    hoursgram/music/music_dialogs.cpp
+    hoursgram/music/music_dialogs.h
     hoursgram/music/music_equalizer.cpp
     hoursgram/music/music_equalizer.h
+    hoursgram/music/music_import.cpp
+    hoursgram/music/music_import.h
     hoursgram/music/music_lyrics.cpp
     hoursgram/music/music_lyrics.h
     hoursgram/music/music_lyrics_loader.cpp
@@ -1574,10 +1580,14 @@ PRIVATE
     hoursgram/music/music_soundcloud.h
     hoursgram/music/music_sources.cpp
     hoursgram/music/music_sources.h
+    hoursgram/music/music_wave.cpp
+    hoursgram/music/music_wave.h
     hoursgram/music/music_window.cpp
     hoursgram/music/music_window.h
     hoursgram/proxy/ws_proxy.cpp
     hoursgram/proxy/ws_proxy.h
+    hoursgram/transcribe/voice_transcriber.cpp
+    hoursgram/transcribe/voice_transcriber.h
 
     info/bot/earn/info_bot_earn_list.cpp
     info/bot/earn/info_bot_earn_list.h

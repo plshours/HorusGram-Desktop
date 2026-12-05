@@ -9,18 +9,24 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "api/api_text_entities.h"
 #include "apiwrap.h"
+#include "core/application.h"
 #include "data/data_channel.h"
 #include "data/data_document.h"
+#include "data/data_file_origin.h"
 #include "data/data_peer.h"
 #include "data/data_session.h"
 #include "history/history.h"
 #include "history/history_item.h"
 #include "history/history_item_helpers.h"
+#include "hoursgram/transcribe/voice_transcriber.h"
 #include "lang/lang_keys.h"
 #include "main/main_app_config.h"
 #include "main/main_session.h"
 #include "main/main_session_settings.h"
 #include "spellcheck/spellcheck_types.h"
+
+#include <QtCore/QDir>
+#include <QtCore/QFileInfo>
 
 namespace Api {
 
@@ -170,8 +176,87 @@ void Transcribes::apply(const MTPDupdateTranscribedAudio &update) {
 	}
 }
 
+void Transcribes::loadLocal(not_null<HistoryItem*> item) {
+	const auto media = item->media();
+	const auto document = media ? media->document() : nullptr;
+	if (!document) {
+		return;
+	}
+	const auto id = item->fullId();
+	const auto isRound = document->isVideoMessage();
+	auto &entry = _map[id];
+	entry.requestId = 0;
+	entry.shown = true;
+	entry.failed = false;
+	entry.toolong = false;
+	entry.pending = true;
+	if (isRound) {
+		entry.roundview = true;
+		_session->data().requestItemViewRefresh(item);
+	}
+	_session->data().requestItemResize(item);
+
+	const auto runOnPath = [=](const QString &path) {
+		HoursGram::Transcribe::TranscribeFile(
+			path,
+			[=](QString text, QString error) {
+				auto &e = _map[id];
+				e.requestId = 0;
+				e.pending = false;
+				e.failed = false;
+				e.result = error.isEmpty() ? text : error;
+				if (const auto msg = _session->data().message(id)) {
+					if (isRound) {
+						e.roundview = true;
+						_session->data().requestItemViewRefresh(msg);
+					}
+					_session->data().requestItemResize(msg);
+				}
+			});
+	};
+
+	const auto existing = document->filepath(true);
+	if (!existing.isEmpty() && QFileInfo::exists(existing)) {
+		runOnPath(existing);
+		return;
+	}
+	const auto cacheDir = cWorkingDir() + u"tdata/horus_transcribe_cache"_q;
+	QDir().mkpath(cacheDir);
+	const auto targetPath = cacheDir
+		+ u"/"_q
+		+ QString::number(document->id)
+		+ (isRound ? u".mp4"_q : u".ogg"_q);
+	if (QFileInfo::exists(targetPath) && QFileInfo(targetPath).size() > 0) {
+		runOnPath(targetPath);
+		return;
+	}
+	document->save(Data::FileOriginMessage(id), targetPath);
+	const auto started = std::make_shared<bool>(false);
+	_session->downloaderTaskFinished(
+	) | rpl::on_next([=] {
+		if (*started) {
+			return;
+		}
+		const auto readyPath = !document->filepath(true).isEmpty()
+			? document->filepath(true)
+			: targetPath;
+		if (QFileInfo::exists(readyPath)
+			&& QFileInfo(readyPath).size() > 0
+			&& !document->loading()) {
+			*started = true;
+			runOnPath(readyPath);
+		}
+	}, _localLifetime);
+}
+
 void Transcribes::load(not_null<HistoryItem*> item) {
 	if (!item->isHistoryEntry() || item->isLocal()) {
+		return;
+	}
+	if (!_session->premium()
+		&& !freeFor(item)
+		&& HoursGram::Transcribe::HasProviderConfigured()) {
+		loadLocal(item);
 		return;
 	}
 	const auto toggleRound = [](not_null<HistoryItem*> item, Entry &entry) {
@@ -217,6 +302,12 @@ void Transcribes::load(not_null<HistoryItem*> item) {
 			_session->data().requestItemResize(item);
 		}
 	}).fail([=](const MTP::Error &error) {
+		if (HoursGram::Transcribe::IsEnabled()) {
+			if (const auto msg = _session->data().message(id)) {
+				loadLocal(msg);
+				return;
+			}
+		}
 		auto &entry = _map[id];
 		entry.requestId = 0;
 		entry.pending = false;

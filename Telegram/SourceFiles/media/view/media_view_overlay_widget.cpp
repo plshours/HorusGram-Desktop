@@ -3147,6 +3147,7 @@ void OverlayWidget::clearSession() {
 }
 
 OverlayWidget::~OverlayWidget() {
+	HoursGram::Customization::HideGlassBackdrop();
 	clearSession();
 
 	// Otherwise dropdownHidden() may be called from the destructor.
@@ -3281,6 +3282,7 @@ void OverlayWidget::minimize() {
 	if (isHidden()) {
 		return;
 	}
+	HoursGram::Customization::HideGlassBackdrop();
 	_helper->minimize(_window);
 }
 
@@ -3289,6 +3291,9 @@ void OverlayWidget::toggleFullScreen() {
 }
 
 void OverlayWidget::toggleFullScreen(bool fullscreen) {
+	if (!fullscreen) {
+		HoursGram::Customization::HideGlassBackdrop();
+	}
 	_helper->clearState();
 	_fullscreen = fullscreen;
 	_windowed = !fullscreen;
@@ -4656,6 +4661,7 @@ not_null<QWidget*> OverlayWidget::widget() const {
 }
 
 void OverlayWidget::hide() {
+	HoursGram::Customization::HideGlassBackdrop();
 	clearBeforeHide();
 	applyHideWindowWorkaround();
 	_window->hide();
@@ -5154,14 +5160,19 @@ void OverlayWidget::displayFinished(anim::activation activation) {
 
 void OverlayWidget::showAndActivate() {
 	if (_window->isHidden()) {
-		// HoursGram: the client under the viewer turns to frosted glass.
-		// The screen is read before the viewer covers it.
-		const auto from = _openedFrom.get()
-			? _openedFrom.get()
-			: Core::App().activeWindow();
-		if (from) {
-			HoursGram::Customization::ShowGlassBackdrop(
-				from->widget().get());
+		// HoursGram: the client under the viewer turns to frosted glass
+		// only in maximized/fullscreen viewer mode (never in windowed mode).
+		if (!_windowed && !Platform::IsMac()) {
+			const auto from = _openedFrom.get()
+				? _openedFrom.get()
+				: Core::App().activeWindow();
+			if (from) {
+				HoursGram::Customization::ShowGlassBackdrop(
+					from->widget().get(),
+					_window.get());
+			}
+		} else {
+			HoursGram::Customization::HideGlassBackdrop();
 		}
 	}
 	_body->show();
@@ -5179,6 +5190,7 @@ void OverlayWidget::showAndActivate() {
 		_window->showMaximized();
 	}
 	_helper->afterShow(_fullscreen);
+	HoursGram::Customization::StackGlassBackdropUnder(_window.get());
 	_widget->update();
 	activate();
 }

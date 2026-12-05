@@ -69,6 +69,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "export/export_manager.h"
 #include "history/view/media/history_view_media.h"
 #include "history/view/history_view_element.h"
+#include "hoursgram/afk/afk_responder.h"
 #include "history/history.h"
 #include "history/history_item.h"
 #include "history/history_item_components.h"
@@ -3721,6 +3722,9 @@ HistoryItem *Session::addNewMessage(
 		type);
 	if (type == NewMessageType::Unread) {
 		CheckForSwitchInlineButton(result);
+		if (result) {
+			HoursGram::Afk::HandleIncomingMessage(result);
+		}
 	}
 	return result;
 }

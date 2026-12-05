@@ -32,11 +32,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/core_settings.h"
 #include "media/media_common.h"
 #include "styles/style_media_player.h"
+#include "hoursgram/music/music_dialogs.h"
 #include "hoursgram/music/music_playlists.h"
 #include "hoursgram/music/music_playlists_box.h"
 #include "hoursgram/music/music_queue.h"
 #include "hoursgram/music/music_soundcloud.h"
 #include "hoursgram/music/music_sources.h"
+#include "hoursgram/music/music_wave.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "media/audio/media_audio.h"
@@ -3465,6 +3467,56 @@ void FillTracks(
 	// follow. Without SoundCloud the banner shows the new releases.
 	const auto heroBody = content->add(
 		object_ptr<Ui::VerticalLayout>(content));
+
+	// HorusGram Personal Wave + Multi-Platform Playlist Importer + APIs bar.
+	const auto controlsRow = content->add(
+		object_ptr<Ui::FixedHeightWidget>(
+			content,
+			st::hoursgramMusicActionHeight),
+		PageMargins());
+	const auto myWaveBtn = Ui::CreateChild<Ui::RoundButton>(
+		controlsRow,
+		rpl::single(Tr("My Wave", "Моя Волна")),
+		st::hoursgramMusicAction);
+	const auto waveMixerBtn = Ui::CreateChild<Ui::RoundButton>(
+		controlsRow,
+		rpl::single(Tr("Wave mixer", "Настроить Волну")),
+		st::hoursgramMusicActionSecondary);
+	const auto importBtn = Ui::CreateChild<Ui::RoundButton>(
+		controlsRow,
+		rpl::single(Tr("Import by link", "Импорт по ссылке")),
+		st::hoursgramMusicActionSecondary);
+	const auto apisBtn = Ui::CreateChild<Ui::RoundButton>(
+		controlsRow,
+		rpl::single(Tr("Platform APIs", "API площадок")),
+		st::hoursgramMusicActionSecondary);
+	const auto homeBtns = std::vector<Ui::RoundButton*>{
+		myWaveBtn,
+		waveMixerBtn,
+		importBtn,
+		apisBtn,
+	};
+	TintButton(myWaveBtn, true);
+	TintButton(waveMixerBtn, false);
+	TintButton(importBtn, false);
+	TintButton(apisBtn, false);
+	for (const auto b : homeBtns) {
+		b->show();
+	}
+	rpl::combine(
+		myWaveBtn->widthValue(),
+		waveMixerBtn->widthValue(),
+		importBtn->widthValue(),
+		apisBtn->widthValue()
+	) | rpl::on_next([=](int, int, int, int) {
+		auto left = 0;
+		for (const auto b : homeBtns) {
+			b->moveToLeft(left, 0, controlsRow->width());
+			left += b->width() + st::hoursgramMusicActionSkip;
+		}
+	}, controlsRow->lifetime());
+	AddSkipTo(content, st::hoursgramMusicSectionSkip);
+
 	const auto waveBody = content->add(
 		object_ptr<Ui::VerticalLayout>(content));
 	struct HomeState {
@@ -3473,6 +3525,39 @@ void FillTracks(
 		bool heroShown = false;
 	};
 	const auto home = std::make_shared<HomeState>();
+
+	myWaveBtn->setClickedCallback([=] {
+		std::vector<QueueTrack> discovery;
+		if (home->soundcloud) {
+			for (const auto &sc : *home->soundcloud) {
+				discovery.push_back(FromSoundCloud(sc));
+			}
+		}
+		if (home->fresh) {
+			for (const auto &ch : *home->fresh) {
+				discovery.push_back(FromChart(ch));
+			}
+		}
+		auto queue = PersonalWave::Instance().buildQueue(session, discovery, 80);
+		if (queue.empty()) {
+			context.show->showToast(Tr(
+				"Add likes, import playlists, or wait for recommendations to start My Wave.",
+				"Добавьте лайки, импортируйте плейлист или включите треки, чтобы собрать «Мою Волну»."));
+			return;
+		}
+		ActivateTrack(session, std::move(queue), 0);
+	});
+	waveMixerBtn->setClickedCallback([=] {
+		ShowWaveMixerBox(context.show, session);
+	});
+	importBtn->setClickedCallback([=] {
+		ShowImportPlaylistBox(context.show, session, [=](uint64 playlistId) {
+			context.open(Section::Playlist, playlistId);
+		});
+	});
+	apisBtn->setClickedCallback([=] {
+		ShowPlatformApisBox(context.show);
+	});
 	const auto showHero = [=] {
 		if (home->heroShown || !home->soundcloud) {
 			return;
@@ -4043,6 +4128,24 @@ void FillTracks(
 		state->tracks.clear();
 		state->missing = 0;
 		for (const auto &track : playlist->tracks) {
+			if (track.isExternal()) {
+				if (track.externalSource == u"soundcloud"_q && !track.externalId.isEmpty()) {
+					ScTrack sc;
+					sc.id = track.externalId;
+					sc.title = track.title;
+					sc.artist = track.performer;
+					sc.artworkUrl = track.artworkUrl.isEmpty() ? playlist->artworkUrl : track.artworkUrl;
+					sc.durationMs = track.durationMs;
+					state->tracks.push_back(FromSoundCloud(sc));
+				} else {
+					ChartTrack ch;
+					ch.title = track.title;
+					ch.artist = track.performer;
+					ch.artworkUrl = track.artworkUrl.isEmpty() ? playlist->artworkUrl : track.artworkUrl;
+					state->tracks.push_back(FromChart(ch));
+				}
+				continue;
+			}
 			const auto audio = ResolvePlaylistTrack(session, track);
 			if (audio) {
 				state->tracks.push_back(FromAudio(audio));
@@ -4927,6 +5030,30 @@ void MusicWindow::showTrackMenu(QueueTrack track, uint64 playlistId) {
 			}
 		});
 	};
+	const auto liked = PersonalWave::Instance().isLiked(
+		track.chart.artist,
+		track.chart.title);
+	_popup->addAction(
+		liked
+			? Tr("Remove from My Wave likes", "Убрать лайк из «Моей Волны»")
+			: Tr("Like for My Wave", "Лайкнуть в «Мою Волну»"),
+		[=] {
+			PersonalWave::Instance().toggleLike(track);
+			show->showToast(liked
+				? Tr("Removed from likes", "Убрано из лайков")
+				: Tr("Added to My Wave likes", "Добавлено в лайки «Моей Волны»"));
+		},
+		&st::menuIconFave);
+	if (!track.chart.artist.trimmed().isEmpty()) {
+		const auto artist = track.chart.artist.trimmed();
+		_popup->addAction(
+			Tr("Exclude artist from Wave", "Скрыть исполнителя из Волны"),
+			[=] {
+				PersonalWave::Instance().blockArtist(artist);
+				show->showToast(Tr("Excluded from Wave: ", "Исключено из Волны: ") + artist);
+			},
+			&st::menuIconBlock);
+	}
 	_popup->addAction(
 		tr::hoursgram_AddToPlaylist(tr::now),
 		[=] {

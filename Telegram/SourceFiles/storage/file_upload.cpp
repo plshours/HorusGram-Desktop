@@ -22,6 +22,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history.h"
 #include "history/history_item.h"
 #include "lang/lang_keys.h"
+#include "hoursgram/transcribe/voice_transcriber.h"
 #include "main/main_session.h"
 #include "media/media_video_encode.h"
 #include "storage/file_download.h"
@@ -37,8 +38,15 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 namespace Storage {
 namespace {
 
-// max 1mb uploaded at the same time in each session
-constexpr auto kMaxUploadPerSession = 1024 * 1024;
+// HorusGram Upload Speed Boost: higher concurrent upload window & faster ramp-up.
+constexpr auto kMaxUploadPerSessionBase = 1024 * 1024;
+constexpr auto kMaxUploadPerSessionBoost = 2 * 1024 * 1024;
+
+[[nodiscard]] int MaxUploadPerSession() {
+	return HoursGram::Transcribe::UploadBoostEnabled()
+		? kMaxUploadPerSessionBoost
+		: kMaxUploadPerSessionBase;
+}
 
 constexpr auto kDocumentMaxPartsCountDefault = 4000;
 
@@ -57,8 +65,15 @@ constexpr auto kDocumentUploadPartSize3 = 256 * 1024;
 // 512kb for large document ( <= 1500mb )
 constexpr auto kDocumentUploadPartSize4 = 512 * 1024;
 
-// One part each 200ms, if not uploaded faster.
-constexpr auto kUploadRequestInterval = crl::time(200);
+// One part each 200ms (or 50ms with HorusGram Upload Boost), if not uploaded faster.
+constexpr auto kUploadRequestIntervalBase = crl::time(200);
+constexpr auto kUploadRequestIntervalBoost = crl::time(50);
+
+[[nodiscard]] crl::time UploadRequestInterval() {
+	return HoursGram::Transcribe::UploadBoostEnabled()
+		? kUploadRequestIntervalBoost
+		: kUploadRequestIntervalBase;
+}
 
 // How much time without upload causes additional session kill.
 constexpr auto kKillSessionTimeout = 15 * crl::time(1000);
@@ -66,13 +81,13 @@ constexpr auto kKillSessionTimeout = 15 * crl::time(1000);
 // How much wait after session kill before killing another one.
 constexpr auto kWaitForNormalizeTimeout = 8 * crl::time(1000);
 
-constexpr auto kMaxSessionsCount = 8;
+constexpr auto kMaxSessionsCount = 12;
 constexpr auto kFastRequestThreshold = 1 * crl::time(1000);
 constexpr auto kSlowRequestThreshold = 8 * crl::time(1000);
 
 // Request is 'fast' if it was done in less than 1s and
-// (it-s size + queued before size) >= 512kb.
-constexpr auto kAcceptAsFastIfTotalAtLeast = 512 * 1024;
+// (it-s size + queued before size) >= 512kb (256kb with boost).
+constexpr auto kAcceptAsFastIfTotalAtLeast = 256 * 1024;
 
 [[nodiscard]] const char *ThumbnailFormat(const QString &mime) {
 	return Core::IsMimeSticker(mime) ? "WEBP" : "JPG";
@@ -820,7 +835,7 @@ auto Uploader::sendDocPart(not_null<Entry*> entry, uchar dcIndex)
 	const auto itemId = entry->itemId;
 	const auto alreadySent = _sentPerDcIndex[dcIndex];
 	const auto willProbablyBeSent = entry->docPartSize;
-	if (alreadySent + willProbablyBeSent > kMaxUploadPerSession) {
+	if (alreadySent + willProbablyBeSent > MaxUploadPerSession()) {
 		return SendResult::DcIndexFull;
 	}
 
@@ -866,7 +881,7 @@ auto Uploader::sendSlicedPart(not_null<Entry*> entry, uchar dcIndex)
 	const auto itemId = entry->itemId;
 	const auto alreadySent = _sentPerDcIndex[dcIndex];
 	const auto willBeSent = entry->parts->at(entry->partsSent).size();
-	if (alreadySent + willBeSent >= kMaxUploadPerSession) {
+	if (alreadySent + willBeSent >= MaxUploadPerSession()) {
 		return SendResult::DcIndexFull;
 	}
 
@@ -927,7 +942,7 @@ void Uploader::maybeSend() {
 	if (usedDcIndices.empty()) {
 		_nextTimer.cancel();
 	} else {
-		_nextTimer.callOnce(kUploadRequestInterval);
+		_nextTimer.callOnce(UploadRequestInterval());
 	}
 }
 

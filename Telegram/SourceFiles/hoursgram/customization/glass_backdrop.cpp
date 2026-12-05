@@ -7,14 +7,16 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "hoursgram/customization/glass_backdrop.h"
 
-#include "ui/abstract_button.h"
 #include "ui/image/image_prepare.h"
 #include "ui/ui_utility.h"
-#include "ui/widgets/buttons.h"
 
+#include <QtCore/QCoreApplication>
+#include <QtCore/QEvent>
 #include <QtCore/QPointer>
+#include <QtGui/QGuiApplication>
 #include <QtGui/QPainter>
 #include <QtGui/QScreen>
+#include <QtWidgets/QWidget>
 
 namespace HoursGram::Customization {
 namespace {
@@ -32,8 +34,101 @@ constexpr auto kTintAlpha = 107;
 // or the desktop shows at its sides.
 constexpr auto kSolidAlpha = 235;
 
-[[nodiscard]] QPointer<QWidget> &Backdrop() {
-	static auto result = QPointer<QWidget>();
+class BackdropWidget final : public QWidget {
+public:
+	BackdropWidget(QImage glass, QWidget *viewer)
+	: QWidget(
+		nullptr,
+		Qt::FramelessWindowHint
+			| Qt::Tool
+			| Qt::WindowDoesNotAcceptFocus
+			| Qt::WindowTransparentForInput
+			| Qt::NoDropShadowWindowHint)
+	, _glass(std::move(glass))
+	, _viewer(viewer) {
+		setAttribute(Qt::WA_ShowWithoutActivating, true);
+		setAttribute(Qt::WA_DeleteOnClose, true);
+		setAttribute(Qt::WA_NoSystemBackground, true);
+		setAttribute(Qt::WA_TransparentForMouseEvents, true);
+		setFocusPolicy(Qt::NoFocus);
+
+		if (const auto v = _viewer.data()) {
+			v->installEventFilter(this);
+		}
+		if (const auto app = qobject_cast<QGuiApplication*>(QCoreApplication::instance())) {
+			connect(app, &QGuiApplication::applicationStateChanged, this, [=](Qt::ApplicationState state) {
+				if (state != Qt::ApplicationActive) {
+					HideGlassBackdrop();
+				}
+			});
+		}
+	}
+
+	~BackdropWidget() override {
+		if (const auto v = _viewer.data()) {
+			v->removeEventFilter(this);
+		}
+	}
+
+	void keepUnder(QWidget *viewer) {
+		if (viewer && _viewer != viewer) {
+			if (const auto old = _viewer.data()) {
+				old->removeEventFilter(this);
+			}
+			_viewer = viewer;
+			viewer->installEventFilter(this);
+		}
+		if (const auto v = _viewer.data()) {
+			if (v->isHidden() || v->isMinimized()) {
+				HideGlassBackdrop();
+				return;
+			}
+			stackUnder(v);
+		}
+	}
+
+protected:
+	void paintEvent(QPaintEvent *) override {
+		auto p = QPainter(this);
+		p.setRenderHint(QPainter::SmoothPixmapTransform);
+		p.drawImage(rect(), _glass);
+	}
+
+	bool eventFilter(QObject *watched, QEvent *event) override {
+		if (watched == _viewer.data()) {
+			switch (event->type()) {
+			case QEvent::Hide:
+			case QEvent::Close:
+			case QEvent::Destroy:
+			case QEvent::WindowDeactivate:
+				HideGlassBackdrop();
+				break;
+			case QEvent::WindowStateChange:
+				if (const auto v = _viewer.data(); !v || v->isMinimized()) {
+					HideGlassBackdrop();
+				}
+				break;
+			case QEvent::WindowActivate:
+			case QEvent::Show:
+			case QEvent::ZOrderChange:
+				if (const auto v = _viewer.data(); v && !v->isHidden() && !v->isMinimized()) {
+					stackUnder(v);
+				}
+				break;
+			default:
+				break;
+			}
+		}
+		return QWidget::eventFilter(watched, event);
+	}
+
+private:
+	QImage _glass;
+	QPointer<QWidget> _viewer;
+};
+
+[[nodiscard]] QPointer<BackdropWidget> &Backdrop() {
+	static auto result = QPointer<BackdropWidget>();
 	return result;
 }
 
@@ -98,70 +193,71 @@ void Saturate(QImage &image) {
 
 } // namespace
 
-void ShowGlassBackdrop(not_null<QWidget*> window) {
+void ShowGlassBackdrop(not_null<QWidget*> sourceWindow, QWidget *viewer) {
+	const auto hadBackdrop = (Backdrop() != nullptr);
 	HideGlassBackdrop();
 	if (!Ui::HoursGramGraphite()
-		|| window->isHidden()
-		|| window->isMinimized()
-		|| window->size().isEmpty()) {
+		|| sourceWindow->isHidden()
+		|| sourceWindow->isMinimized()
+		|| sourceWindow->size().isEmpty()) {
 		return;
 	}
-	const auto screen = window->screen();
+	// If a previous backdrop was just torn down, skip re-grabbing the same
+	// compositor frame so we never snapshot the old photo/video or old blur.
+	if (hadBackdrop) {
+		QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents, 16);
+	}
+	const auto screen = sourceWindow->screen();
 	if (!screen) {
 		return;
 	}
-	// The viewer takes the whole screen, so the glass does too: under the
-	// client window alone, the desktop showed at the sides of a photo.
-	// What is on the screen is taken, not what the widgets paint: parts
-	// drawn on the GPU come out blank when they are asked to paint.
+	// Capture the screen where the source window lives, using its actual
+	// virtual-desktop coordinates on multi-monitor setups.
 	const auto geometry = screen->geometry();
 	auto image = screen->grabWindow(
 		0,
-		0,
-		0,
+		geometry.x(),
+		geometry.y(),
 		geometry.width(),
 		geometry.height()).toImage();
 	if (LooksBlank(image)) {
 		return;
 	}
-	const auto glass = PrepareGlass(std::move(image));
+	auto glass = PrepareGlass(std::move(image));
 
-	// A window of its own under the viewer, never focused and not in the
-	// taskbar. It takes the clicks that would reach the chats under it.
-	const auto cover = new QWidget(
-		nullptr,
-		Qt::FramelessWindowHint
-			| Qt::Tool
-			| Qt::WindowDoesNotAcceptFocus
-			| Qt::NoDropShadowWindowHint);
-	cover->setAttribute(Qt::WA_ShowWithoutActivating);
-	cover->setAttribute(Qt::WA_DeleteOnClose);
-	cover->setAttribute(Qt::WA_NoSystemBackground);
+	const auto cover = new BackdropWidget(std::move(glass), viewer);
 	cover->setGeometry(geometry);
-	const auto painter = Ui::CreateChild<Ui::AbstractButton>(cover);
-	painter->setGeometry(cover->rect());
-	painter->paintRequest() | rpl::on_next([=] {
-		auto p = QPainter(painter);
-		p.setRenderHint(QPainter::SmoothPixmapTransform);
-		p.drawImage(painter->rect(), glass);
-	}, painter->lifetime());
-	painter->show();
 	cover->show();
+	if (viewer && !viewer->isHidden()) {
+		cover->keepUnder(viewer);
+	}
 	Backdrop() = cover;
+}
+
+void StackGlassBackdropUnder(QWidget *viewer) {
+	if (const auto cover = Backdrop().data()) {
+		cover->keepUnder(viewer);
+	}
 }
 
 void HideGlassBackdrop() {
 	if (const auto cover = Backdrop().data()) {
-		delete cover;
+		Backdrop() = nullptr;
+		cover->hide();
+		cover->deleteLater();
 	}
-	Backdrop() = nullptr;
 }
 
 QColor ViewerBackground(QColor themed) {
 	if (!Ui::HoursGramGraphite()) {
 		return themed;
 	}
-	return QColor(10, 10, 12, Backdrop() ? kTintAlpha : kSolidAlpha);
+	const auto cover = Backdrop().data();
+	return QColor(
+		10,
+		10,
+		12,
+		(cover && cover->isVisible()) ? kTintAlpha : kSolidAlpha);
 }
 
 } // namespace HoursGram::Customization

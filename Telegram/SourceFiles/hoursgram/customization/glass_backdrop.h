@@ -13,7 +13,8 @@ namespace HoursGram::Customization {
 // client window under it is covered by a blurred picture of itself while
 // the viewer is open, so the client shows through the viewer like through
 // frosted glass instead of a flat gray veil.
-void ShowGlassBackdrop(not_null<QWidget*> window);
+void ShowGlassBackdrop(not_null<QWidget*> sourceWindow, QWidget *viewer = nullptr);
+void StackGlassBackdropUnder(QWidget *viewer);
 void HideGlassBackdrop();
 
 // The veil of the viewer: with Graphite a light tint over the glass,

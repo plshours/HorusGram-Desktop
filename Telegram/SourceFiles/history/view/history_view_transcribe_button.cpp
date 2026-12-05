@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/history_view_transcribe_button.h"
 
+#include "hoursgram/transcribe/voice_transcriber.h"
+
 #include "api/api_transcribes.h"
 #include "apiwrap.h"
 #include "base/unixtime.h"
@@ -339,6 +341,9 @@ bool TranscribeButton::hasLock() const {
 	if (_summarize) {
 		return transcribes->summary(_item).premiumRequired;
 	}
+	if (!_summarize && HoursGram::Transcribe::IsEnabled()) {
+		return false;
+	}
 	if (transcribes->freeFor(_item) || transcribes->trialsCount()) {
 		return false;
 	}
@@ -379,7 +384,7 @@ ClickHandlerPtr TranscribeButton::link() {
 		if (!item) {
 			return;
 		}
-		if (session->premium()) {
+		if (session->premium() || (!summarize && HoursGram::Transcribe::IsEnabled())) {
 			auto &transcribes = session->api().transcribes();
 			return summarize
 				? transcribes.toggleSummary(item)

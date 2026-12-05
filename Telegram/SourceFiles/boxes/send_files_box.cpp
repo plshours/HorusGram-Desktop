@@ -98,7 +98,7 @@ namespace {
 
 constexpr auto kMaxMessageLength = 4096;
 constexpr auto kMaxDisplayNameLength = 64;
-constexpr auto kStashFilesLimit = 100;
+constexpr auto kStashFilesLimit = 10000;
 constexpr auto kStashFilesMemoryLimit = int64(256) * 1024 * 1024;
 
 constexpr auto kDragMime = "application/x-tg-sendfile-index";

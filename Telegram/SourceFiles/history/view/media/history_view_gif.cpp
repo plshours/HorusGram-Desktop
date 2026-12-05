@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/media/history_view_gif.h"
 
+#include "hoursgram/transcribe/voice_transcriber.h"
+
 #include "api/api_transcribes.h"
 #include "apiwrap.h"
 #include "core/application.h" // Application::showDocument.
@@ -2753,6 +2755,7 @@ void Gif::ensureTranscribeButton() const {
 		&& !_parent->data()->isAdminLogEntry()
 		&& (_parent->context() != Context::MediaEditor)
 		&& (_data->session().premium()
+			|| HoursGram::Transcribe::IsEnabled()
 			|| _data->session().api().transcribes().trialsSupport())) {
 		if (!_transcribe) {
 			_transcribe = std::make_unique<TranscribeButton>(

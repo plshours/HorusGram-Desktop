@@ -25,15 +25,26 @@ struct PlaylistTrack {
 	MsgId msgId = 0;
 	QString title;
 	QString performer;
+	QString artworkUrl;
+	QString externalSource;
+	QString externalId;
+	int durationMs = 0;
 
 	[[nodiscard]] bool valid() const {
-		return documentId != 0;
+		return documentId != 0 || !title.trimmed().isEmpty();
+	}
+
+	[[nodiscard]] bool isExternal() const {
+		return documentId == 0 && !title.trimmed().isEmpty();
 	}
 };
 
 struct Playlist {
 	uint64 id = 0;
 	QString title;
+	QString artworkUrl;
+	QString sourceUrl;
+	QString sourcePlatform;
 	std::vector<PlaylistTrack> tracks;
 };
 
@@ -50,6 +61,13 @@ public:
 		uint64 id) const;
 
 	[[nodiscard]] uint64 create(UserId account, const QString &title);
+	[[nodiscard]] uint64 createImported(
+		UserId account,
+		const QString &title,
+		const QString &artworkUrl,
+		const QString &sourceUrl,
+		const QString &sourcePlatform,
+		std::vector<PlaylistTrack> tracks);
 	void rename(UserId account, uint64 id, const QString &title);
 	void remove(UserId account, uint64 id);
 

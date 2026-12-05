@@ -19,6 +19,8 @@
 #include "ayu/ui/settings/settings_general.h"
 #include "ayu/ui/settings/settings_other.h"
 #include "ayu/ui/settings/settings_plugins.h"
+#include "hoursgram/afk/afk_responder.h"
+#include "hoursgram/transcribe/voice_transcriber.h"
 #include "core/version.h"
 #include "lang/lang_instance.h"
 #include "settings/settings_builder.h"
@@ -156,6 +158,22 @@ void BuildCategories(SectionBuilder &builder) {
 		.title = Label(u"Plugins"_q, u"Плагины"_q),
 		.targetSection = AyuPlugins::Id(),
 		.icon = { &st::menuIconManage },
+	});
+	builder.addButton({
+		.id = u"hoursgram/transcribe"_q,
+		.title = Label(u"Voice transcription & file boost"_q, u"Расшифровка голосовых и ускорение файлов"_q),
+		.icon = { &st::menuIconTranslate },
+		.onClick = [controller = builder.controller()] {
+			HoursGram::Transcribe::ShowSettingsBox(controller->uiShow());
+		},
+	});
+	builder.addButton({
+		.id = u"hoursgram/afk"_q,
+		.title = Label(u"AFK auto-responder"_q, u"Автоответчик при неактивности (AFK)"_q),
+		.icon = { &st::menuIconSchedule },
+		.onClick = [controller = builder.controller()] {
+			HoursGram::Afk::ShowSettingsBox(controller->uiShow());
+		},
 	});
 	builder.addSectionButton({
 		.title = Label(u"Local gifts"_q, u"Локальные подарки"_q),
