@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "ui/image/image_prepare.h"
 #include "ui/ui_utility.h"
+#include "ui/widgets/buttons.h"
 
 #include <QtCore/QCoreApplication>
 #include <QtCore/QEvent>
