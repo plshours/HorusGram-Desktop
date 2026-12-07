@@ -35,7 +35,7 @@ hoursgramPlayerPerformer: FlatLabel(defaultFlatLabel) {
 hoursgramPlayerPerformerSkip: 6px;
 
 hoursgramPlayerSliderSkip: 22px;
-hoursgramPlayerSliderHeight: 20px;
+hoursgramPlayerSliderHeight: 16px;
 hoursgramPlayerSlider: MediaSlider(defaultContinuousSlider) {
 	width: 4px;
 	activeFg: windowBgActive;
@@ -225,13 +225,13 @@ hoursgramMusicNavSection: font(11px semibold);
 hoursgramMusicNavSectionHeight: 38px;
 hoursgramMusicNavSectionLeft: 12px;
 hoursgramMusicNavAdd: IconButton {
-	width: 30px;
-	height: 30px;
+	width: 32px;
+	height: 32px;
 	icon: icon {{ "menu/add", windowSubTextFg }};
 	iconOver: icon {{ "menu/add", windowBoldFg }};
-	iconPosition: point(3px, 3px);
+	iconPosition: point(-1px, -1px);
 	rippleAreaPosition: point(0px, 0px);
-	rippleAreaSize: 30px;
+	rippleAreaSize: 32px;
 	ripple: RippleAnimation(defaultRippleAnimation) {
 		color: windowBgRipple;
 	}
@@ -318,77 +318,76 @@ hoursgramMusicEmptyPadding: margins(24px, 80px, 24px, 40px);
 hoursgramMusicSkeleton: 6;
 
 hoursgramMusicBarPadding: margins(16px, 0px, 16px, 0px);
-hoursgramMusicBarCover: 52px;
-hoursgramMusicBarCoverRadius: 14px;
-hoursgramMusicBarInfoWidth: 250px;
+hoursgramMusicBarCover: 50px;
+hoursgramMusicBarCoverRadius: 13px;
+hoursgramMusicBarInfoWidth: 236px;
 hoursgramMusicBarTitle: font(14px semibold);
 hoursgramMusicBarSub: font(12px);
-hoursgramMusicBarControlsWidth: 210px;
+hoursgramMusicBarControlsWidth: 204px;
 hoursgramMusicBarPlay: IconButton(hoursgramPlayerPlay) {
-	width: 46px;
-	height: 46px;
-	iconPosition: point(15px, 14px);
-	rippleAreaSize: 46px;
+	width: 38px;
+	height: 38px;
+	iconPosition: point(-1px, -1px);
+	rippleAreaSize: 38px;
 }
 hoursgramMusicBarPauseIcon: icon {{ "media_pause", activeButtonFg }};
 hoursgramMusicBarSide: IconButton(hoursgramPlayerSide) {
-	width: 38px;
-	height: 38px;
-	iconPosition: point(10px, 11px);
-	rippleAreaSize: 38px;
+	width: 34px;
+	height: 34px;
+	iconPosition: point(-1px, -1px);
+	rippleAreaSize: 34px;
 }
 hoursgramMusicBarPrevious: IconButton(hoursgramMusicBarSide) {
 	icon: icon {{ "player/player_backward", windowBoldFg }};
 	iconOver: icon {{ "player/player_backward", windowBoldFg }};
 }
-hoursgramMusicBarSliderWidth: 360px;
-// The tools of the player bar: order and repeat around the playback
-// buttons, speed, volume and the equalizer on the right. Dim when off,
-// in the accent when on.
+hoursgramMusicBarSliderWidth: 380px;
+// The tools of the player bar: dim when off, crisp foreground with a subtle
+// accent pill drawn behind them when on so they never clash with cover tint.
 hoursgramMusicOrderOffIcon: icon {{ "player/player_shuffle", windowSubTextFg }};
-hoursgramMusicShuffleIcon: icon {{ "player/player_shuffle", windowBgActive }};
-hoursgramMusicReverseIcon: icon {{ "player/player_order", windowBgActive }};
+hoursgramMusicShuffleIcon: icon {{ "player/player_shuffle", windowBoldFg }};
+hoursgramMusicReverseIcon: icon {{ "player/player_order", windowBoldFg }};
 hoursgramMusicRepeatOffIcon: icon {{ "player/player_repeat", windowSubTextFg }};
-hoursgramMusicRepeatAllIcon: icon {{ "player/player_repeat", windowBgActive }};
-hoursgramMusicRepeatOneIcon: icon {{ "player/player_repeat_single", windowBgActive }};
+hoursgramMusicRepeatAllIcon: icon {{ "player/player_repeat", windowBoldFg }};
+hoursgramMusicRepeatOneIcon: icon {{ "player/player_repeat_single", windowBoldFg }};
 hoursgramMusicSpeedOffIcon: icon {{ "player/player_speed", windowSubTextFg }};
-hoursgramMusicSpeedOnIcon: icon {{ "player/player_speed", windowBgActive }};
+hoursgramMusicSpeedOnIcon: icon {{ "player/player_speed", windowBoldFg }};
 hoursgramMusicVolumeOnIcon: icon {{ "player/player_volume_on", windowSubTextFg }};
 hoursgramMusicVolumeOffIcon: icon {{ "player/player_volume_off", windowSubTextFg }};
 hoursgramMusicEqualizerOffIcon: icon {{ "menu/customize", windowSubTextFg }};
-hoursgramMusicEqualizerOnIcon: icon {{ "menu/customize", windowBgActive }};
+hoursgramMusicEqualizerOnIcon: icon {{ "menu/customize", windowBoldFg }};
 hoursgramMusicBarTool: IconButton(hoursgramPlayerSide) {
-	width: 34px;
-	height: 34px;
+	width: 32px;
+	height: 32px;
 	icon: hoursgramMusicEqualizerOffIcon;
 	iconOver: hoursgramMusicEqualizerOffIcon;
-	iconPosition: point(5px, 5px);
-	rippleAreaSize: 34px;
+	iconPosition: point(-1px, -1px);
+	rippleAreaSize: 32px;
 }
-hoursgramMusicBarVolumeWidth: 84px;
-hoursgramMusicBarToolSkip: 4px;
-hoursgramMusicBarTimeWidth: 46px;
-hoursgramMusicBarSliderTop: 50px;
+hoursgramMusicBarVolumeWidth: 82px;
+hoursgramMusicBarToolSkip: 6px;
+hoursgramMusicBarTimeWidth: 42px;
+hoursgramMusicBarSliderTop: 56px;
 hoursgramMusicBarActionsWidth: 190px;
 hoursgramMusicBarAction: RoundButton(hoursgramMusicActionSecondary) {
-	height: 34px;
-	textTop: 8px;
-	radius: 17px;
+	height: 32px;
+	textTop: 7px;
+	radius: 16px;
 	padding: margins(14px, 0px, 14px, 0px);
 }
 
-hoursgramMusicNowCover: 280px;
-hoursgramMusicNowCoverRadius: 30px;
-hoursgramMusicNowLeftWidth: 340px;
+hoursgramMusicNowCover: 276px;
+hoursgramMusicNowCoverRadius: 26px;
+hoursgramMusicNowLeftWidth: 320px;
 hoursgramMusicNowTitle: FlatLabel(hoursgramPlayerTitle) {
-	minWidth: 280px;
+	minWidth: 260px;
 	maxHeight: 64px;
 	style: TextStyle(defaultTextStyle) {
 		font: font(22px semibold);
 	}
 }
 hoursgramMusicNowPerformer: FlatLabel(hoursgramPlayerPerformer) {
-	minWidth: 280px;
+	minWidth: 260px;
 	style: TextStyle(defaultTextStyle) {
 		font: font(15px);
 	}
@@ -397,8 +396,8 @@ hoursgramMusicLyricsActive: TextStyle(defaultTextStyle) {
 	font: font(22px semibold);
 	lineHeight: 31px;
 }
-hoursgramMusicLyricsPadding: margins(16px, 80px, 16px, 80px);
-hoursgramMusicLyricsLineSkip: 16px;
+hoursgramMusicLyricsPadding: margins(28px, 64px, 28px, 64px);
+hoursgramMusicLyricsLineSkip: 18px;
 // The part of the line already sung, word by word: drawn as a selection in
 // the color of the line in play, with nothing behind it.
 hoursgramMusicLyricsSung: TextPalette(defaultTextPalette) {

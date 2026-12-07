@@ -290,8 +290,8 @@ void PaintGlass(
 	const auto line = style::ConvertScaleExact(1.);
 	const auto half = line / 2.;
 	auto edge = QLinearGradient(rect.topLeft(), rect.bottomLeft());
-	edge.setColorAt(0., QColor(255, 255, 255, int(70 * strength)));
-	edge.setColorAt(1., QColor(255, 255, 255, int(18 * strength)));
+	edge.setColorAt(0., QColor(255, 255, 255, int(34 * strength)));
+	edge.setColorAt(1., QColor(255, 255, 255, int(10 * strength)));
 	p.setPen(QPen(QBrush(edge), line));
 	p.setBrush(Qt::NoBrush);
 	p.drawRoundedRect(
@@ -313,8 +313,8 @@ void PaintGlass(
 }
 
 // What is blue in the theme, the buttons, the chosen item, the sliders,
-// takes the color of the cover instead: brighter than the tint of the
-// cards, so it still stands out as the thing to press.
+// takes a refined tint of the cover: clean luminance and calm saturation
+// so it stays harmonious and readable over dark glass.
 [[nodiscard]] QColor AccentColor() {
 	const auto &tint = Tint().shown;
 	if (tint.alpha() == 0) {
@@ -322,13 +322,13 @@ void PaintGlass(
 	}
 	auto hue = 0.f, saturation = 0.f, lightness = 0.f;
 	tint.getHslF(&hue, &saturation, &lightness);
-	// A gray cover keeps the accent gray as well.
+	// A gray cover keeps the accent neutral/theme-matched.
 	const auto colorful = std::clamp(saturation / kCoverMinSaturation, 0.f, 1.f);
 	const auto accent = QColor::fromHslF(
 		std::max(hue, 0.f),
-		std::clamp(saturation + 0.1f, 0.35f, 0.7f) * colorful,
-		0.5f);
-	return anim::color(st::windowBgActive->c, accent, tint.alphaF());
+		std::clamp(saturation, 0.36f, 0.58f) * colorful,
+		0.56f);
+	return anim::color(st::windowBgActive->c, accent, tint.alphaF() * 0.85);
 }
 
 void TintButton(not_null<Ui::RoundButton*> button, bool primary) {
@@ -336,7 +336,7 @@ void TintButton(not_null<Ui::RoundButton*> button, bool primary) {
 		button->setBrushOverride(QBrush(primary
 			? AccentColor()
 			: Glass()
-			? QColor(255, 255, 255, 34)
+			? QColor(255, 255, 255, 28)
 			: Tinted(st::windowBgOver->c, 0.3)));
 		button->update();
 	};
@@ -350,6 +350,9 @@ void TintSlider(not_null<Ui::MediaSlider*> slider) {
 		slider->setColorOverrides({
 			.activeFg = accent,
 			.seekFg = accent,
+			.inactiveFg = Glass()
+				? QColor(255, 255, 255, 42)
+				: st::windowBgRipple->c,
 		});
 		slider->update();
 	};
@@ -1942,7 +1945,8 @@ void LyricsView::validateLayout() {
 
 void LyricsView::relayout() {
 	const auto padding = st::hoursgramMusicLyricsPadding;
-	const auto available = width() - padding.left() - padding.right();
+	const auto inner = width() - padding.left() - padding.right();
+	const auto available = std::min(inner, 620);
 	if (available <= 0) {
 		_layoutSize = QSize();
 		return;
@@ -2078,15 +2082,18 @@ void LyricsView::mousePressEvent(QMouseEvent *e) {
 void LyricsView::paintEvent(QPaintEvent *e) {
 	auto p = Painter(this);
 	const auto padding = st::hoursgramMusicLyricsPadding;
-	const auto available = width() - padding.left() - padding.right();
+	const auto inner = width() - padding.left() - padding.right();
+	const auto available = std::min(inner, 620);
 	if (available <= 0) {
 		return;
-	} else if (_lines.empty()) {
+	}
+	const auto textLeft = padding.left() + std::max((inner - available) / 2, 0);
+	if (_lines.empty()) {
 		const auto textHeight = _placeholder.countHeight(available);
 		p.setPen(st::windowSubTextFg);
 		_placeholder.drawLeft(
 			p,
-			padding.left(),
+			textLeft,
 			(height() - textHeight) / 2,
 			available,
 			width(),
@@ -2132,7 +2139,7 @@ void LyricsView::paintEvent(QPaintEvent *e) {
 				0,
 				int(source.text.size()));
 			line.text.draw(p, {
-				.position = QPoint(padding.left(), top),
+				.position = QPoint(textLeft, top),
 				.outerWidth = width(),
 				.availableWidth = available,
 				.palette = &st::hoursgramMusicLyricsSung,
@@ -2146,7 +2153,7 @@ void LyricsView::paintEvent(QPaintEvent *e) {
 				activeness));
 			line.text.drawLeft(
 				p,
-				padding.left(),
+				textLeft,
 				top,
 				available,
 				width(),
@@ -2157,7 +2164,7 @@ void LyricsView::paintEvent(QPaintEvent *e) {
 			p.setPen(st::windowSubTextFg);
 			line.translation.drawLeft(
 				p,
-				padding.left(),
+				textLeft,
 				top + line.textHeight + st::hoursgramMusicLyricsTranslationSkip,
 				available,
 				width(),
@@ -2896,6 +2903,10 @@ PlayerBar::PlayerBar(QWidget *parent)
 		updateTrack();
 	}, lifetime());
 
+	Tint().changes.events() | rpl::on_next([=] {
+		update();
+	}, lifetime());
+
 	updateTrack();
 	updateState(Player()->getState(kType));
 }
@@ -3071,6 +3082,7 @@ void PlayerBar::refreshTools() {
 	set(_equalizer, CurrentEqualizer().enabled
 		? st::hoursgramMusicEqualizerOnIcon
 		: st::hoursgramMusicEqualizerOffIcon);
+	update();
 }
 
 void PlayerBar::showSpeedMenu() {
@@ -3100,7 +3112,7 @@ void PlayerBar::layout() {
 	const auto padding = st::hoursgramMusicBarPadding;
 	const auto infoWidth = std::min(
 		st::hoursgramMusicBarInfoWidth,
-		width() / 3);
+		std::max(width() / 4, 160));
 	_info->setGeometry(padding.left(), 0, infoWidth, height());
 
 	auto right = width() - padding.right();
@@ -3112,54 +3124,61 @@ void PlayerBar::layout() {
 		right -= widget->width() + skip;
 	};
 	const auto tool = st::hoursgramMusicBarToolSkip;
-	placeRight(_add.data(), st::hoursgramMusicActionSkip);
-	placeRight(_lyrics.data(), st::hoursgramMusicActionSkip);
-	placeRight(_volume.data(), tool);
+	placeRight(_add.data(), 8);
+	placeRight(_lyrics.data(), 14);
+	placeRight(_volume.data(), 8);
 	placeRight(_volumeToggle.data(), tool);
 	placeRight(_speed.data(), tool);
-	placeRight(_equalizer.data(), tool);
+	placeRight(_equalizer.data(), 12);
 
-	const auto middleLeft = padding.left() + infoWidth;
-	const auto middleRight = right - st::hoursgramMusicActionSkip;
-	const auto center = (middleLeft + middleRight) / 2;
-	const auto controlsTop = st::hoursgramMusicGap / 2;
-	const auto space = st::hoursgramMusicActionSkip;
-	_play->moveToLeft(center - _play->width() / 2, controlsTop, width());
+	const auto middleLeft = padding.left() + infoWidth + 12;
+	const auto middleRight = right;
+	const auto middleWidth = std::max(middleRight - middleLeft, 1);
+	const auto center = middleLeft + middleWidth / 2;
+
+	const auto controlsH = _play->height();
+	const auto sliderH = st::hoursgramPlayerSliderHeight;
+	const auto rowGap = 6;
+	const auto stackTop = std::max((height() - (controlsH + rowGap + sliderH)) / 2, 4);
+	const auto innerGap = 10;
+	const auto outerGap = 8;
+	_play->moveToLeft(center - _play->width() / 2, stackTop, width());
 	_previous->moveToLeft(
-		_play->x() - space - _previous->width(),
-		controlsTop + (_play->height() - _previous->height()) / 2,
+		_play->x() - innerGap - _previous->width(),
+		stackTop + (controlsH - _previous->height()) / 2,
 		width());
 	_next->moveToLeft(
-		_play->x() + _play->width() + space,
-		controlsTop + (_play->height() - _next->height()) / 2,
+		_play->x() + _play->width() + innerGap,
+		stackTop + (controlsH - _next->height()) / 2,
 		width());
 	_order->moveToLeft(
-		_previous->x() - space - _order->width(),
-		controlsTop + (_play->height() - _order->height()) / 2,
+		_previous->x() - outerGap - _order->width(),
+		stackTop + (controlsH - _order->height()) / 2,
 		width());
 	_repeat->moveToLeft(
-		_next->x() + _next->width() + space,
-		controlsTop + (_play->height() - _repeat->height()) / 2,
+		_next->x() + _next->width() + outerGap,
+		stackTop + (controlsH - _repeat->height()) / 2,
 		width());
 
 	const auto timeWidth = st::hoursgramMusicBarTimeWidth;
+	const auto timeGap = 8;
 	const auto sliderWidth = std::max(
 		std::min(
 			st::hoursgramMusicBarSliderWidth,
-			middleRight - middleLeft - 2 * timeWidth),
-		timeWidth);
+			middleWidth - 2 * (timeWidth + timeGap)),
+		48);
 	_slider->setGeometry(
 		center - sliderWidth / 2,
-		st::hoursgramMusicBarSliderTop,
+		stackTop + controlsH + rowGap,
 		sliderWidth,
-		st::hoursgramPlayerSliderHeight);
+		sliderH);
 }
 
 void PlayerBar::paintEvent(QPaintEvent *e) {
 	auto p = QPainter(this);
 	auto hq = PainterHighQualityEnabler(p);
 	if (Glass()) {
-		PaintGlass(p, rect(), st::hoursgramMusicCardRadius, 1.4);
+		PaintGlass(p, rect(), st::hoursgramMusicCardRadius, 1.15);
 	} else {
 		p.setPen(Qt::NoPen);
 		p.setBrush(CardColor());
@@ -3207,6 +3226,26 @@ void PlayerBar::paintEvent(QPaintEvent *e) {
 			subFont->elided(_performer, available));
 	}
 
+	// Subtle unified accent pill behind active tool buttons so shuffle,
+	// repeat, speed and equalizer share the exact same color as play/sliders.
+	const auto &settings = Core::App().settings();
+	const auto accent = _audio ? AccentColor() : st::windowBgActive->c;
+	const auto paintToolPill = [&](const object_ptr<Ui::IconButton> &btn, bool active) {
+		if (!active || !btn->isVisible()) {
+			return;
+		}
+		auto pill = accent;
+		pill.setAlpha(52);
+		p.setPen(Qt::NoPen);
+		p.setBrush(pill);
+		const auto r = QRectF(btn->geometry()).adjusted(1., 1., -1., -1.);
+		p.drawEllipse(r);
+	};
+	paintToolPill(_order, settings.playerOrderMode() != Media::OrderMode::Default);
+	paintToolPill(_repeat, settings.playerRepeatMode() != Media::RepeatMode::None);
+	paintToolPill(_speed, std::abs(settings.audioPlaybackSpeed() - 1.) > 0.01);
+	paintToolPill(_equalizer, CurrentEqualizer().enabled);
+
 	const auto pop = _pop.animating()
 		? std::sin(kPi * _pop.value(1.)) * 0.12
 		: 0.;
@@ -3219,19 +3258,18 @@ void PlayerBar::paintEvent(QPaintEvent *e) {
 
 	if (_audio) {
 		const auto timeWidth = st::hoursgramMusicBarTimeWidth;
+		const auto timeGap = 8;
 		const auto slider = _slider->geometry();
-		const auto top = slider.y()
-			+ (slider.height() - st::hoursgramMusicRowSub->height) / 2;
 		p.setPen(st::windowSubTextFg);
 		p.setFont(st::hoursgramMusicRowSub);
 		p.drawText(
-			QRect(slider.x() - timeWidth, top, timeWidth, slider.height()),
+			QRect(slider.x() - timeGap - timeWidth, slider.y(), timeWidth, slider.height()),
 			_position,
-			style::al_topleft);
+			style::al_right);
 		p.drawText(
-			QRect(slider.x() + slider.width(), top, timeWidth, slider.height()),
+			QRect(slider.x() + slider.width() + timeGap, slider.y(), timeWidth, slider.height()),
 			_duration,
-			style::al_topright);
+			style::al_left);
 	}
 }
 
@@ -4307,40 +4345,61 @@ void FillTracks(
 			st::windowBgOver->c);
 	}, cover->lifetime());
 
-	raw->sizeValue() | rpl::on_next([=](QSize size) {
+	const auto relayoutNow = [=](QSize size) {
 		const auto padding = st::hoursgramMusicPagePadding;
-		const auto leftWidth = std::min(
-			st::hoursgramMusicNowLeftWidth,
-			size.width() / 2);
-		const auto coverSize = std::min(
-			st::hoursgramMusicNowCover,
-			leftWidth - padding.left());
-		auto top = padding.top();
-		cover->setGeometry(padding.left(), top, coverSize, coverSize);
-		top += coverSize + st::hoursgramMusicSectionSkip;
-		title->resizeToWidth(coverSize);
-		title->moveToLeft(padding.left(), top);
-		top += title->height() + st::hoursgramPlayerPerformerSkip;
-		performer->resizeToWidth(coverSize);
-		performer->moveToLeft(padding.left(), top);
-		top += performer->height() + st::hoursgramMusicSectionSkip;
-		add->moveToLeft(padding.left(), top);
-		attach->moveToLeft(
-			padding.left() + add->width() + st::hoursgramMusicActionSkip,
-			top);
-		// Under the middle of the two buttons above them.
-		const auto row = add->width()
+		const auto colGap = 32;
+		const auto rowBtnW = add->width()
 			+ st::hoursgramMusicActionSkip
 			+ attach->width();
+		const auto leftWidth = std::clamp(
+			std::max(st::hoursgramMusicNowLeftWidth, rowBtnW),
+			260,
+			std::max(size.width() * 42 / 100, 260));
+		const auto coverSize = std::min(
+			st::hoursgramMusicNowCover,
+			std::max(leftWidth - 24, 160));
+		const auto leftX = padding.left() + 12;
+		const auto colCenter = leftX + leftWidth / 2;
+
+		title->resizeToWidth(leftWidth - 16);
+		performer->resizeToWidth(leftWidth - 16);
+		const auto btnBlockH = add->isHidden()
+			? 0
+			: (st::hoursgramMusicSectionSkip
+				+ add->height()
+				+ st::hoursgramMusicActionSkip
+				+ karaoke->height());
+		const auto totalLeftH = coverSize
+			+ 22
+			+ title->height()
+			+ st::hoursgramPlayerPerformerSkip
+			+ performer->height()
+			+ btnBlockH;
+		auto top = std::max(padding.top(), (size.height() - totalLeftH) / 2);
+
+		cover->setGeometry(colCenter - coverSize / 2, top, coverSize, coverSize);
+		top += coverSize + 22;
+		title->moveToLeft(colCenter - title->width() / 2, top);
+		top += title->height() + st::hoursgramPlayerPerformerSkip;
+		performer->moveToLeft(colCenter - performer->width() / 2, top);
+		top += performer->height() + st::hoursgramMusicSectionSkip;
+
+		const auto rowLeft = colCenter - rowBtnW / 2;
+		add->moveToLeft(rowLeft, top);
+		attach->moveToLeft(
+			rowLeft + add->width() + st::hoursgramMusicActionSkip,
+			top);
 		karaoke->moveToLeft(
-			padding.left() + (row - karaoke->width()) / 2,
+			colCenter - karaoke->width() / 2,
 			top + add->height() + st::hoursgramMusicActionSkip);
-		lyrics->setGeometry(
-			padding.left() + leftWidth,
-			0,
-			std::max(size.width() - leftWidth - padding.left(), 1),
-			size.height());
-	}, raw->lifetime());
+
+		const auto lyricsLeft = leftX + leftWidth + colGap;
+		const auto lyricsWidth = std::max(
+			size.width() - lyricsLeft - padding.right(),
+			1);
+		lyrics->setGeometry(lyricsLeft, 0, lyricsWidth, size.height());
+	};
+	raw->sizeValue() | rpl::on_next(relayoutNow, raw->lifetime());
 
 	lyrics->setSeekCallback([=](crl::time at) {
 		if (state->durationMs > 0) {
@@ -4411,6 +4470,9 @@ void FillTracks(
 		state->artwork.setTrack(FromPlaying(audio));
 		if (state->lyricsFor != document->id) {
 			reloadLyrics(document);
+		}
+		if (!raw->size().isEmpty()) {
+			relayoutNow(raw->size());
 		}
 	};
 	const auto updateState = [=](const Media::Player::TrackState &track) {
