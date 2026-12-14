@@ -30,6 +30,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "settings/settings_common.h"
 #include "hoursgram/music/music_window.h"
 #include "hoursgram/code/hm_code.h"
+#include "hoursgram/market/nft_floor.h"
 #include "hoursgram/chats/chat_tabs.h"
 #include "hoursgram/chats/hidden_chats.h"
 #include "hoursgram/customization/profile_style.h"
@@ -848,6 +849,12 @@ void MainMenu::setupMenu() {
 			{ &st::hoursgramMenuIconCode }
 		)->setClickedCallback([=] {
 			HoursGram::Code::Show(controller);
+		});
+		addAction(
+			rpl::single(HoursGram::Music::Tr("NFT Floor", "Флор NFT и @юзов")),
+			{ &st::menuIconGiftPremium }
+		)->setClickedCallback([=] {
+			HoursGram::Market::ShowFloorFinderBox(controller);
 		});
 		addAction(
 			rpl::single(HoursGram::Music::Tr("Hidden chats", "Скрытые чаты")),

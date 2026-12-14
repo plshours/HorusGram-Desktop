@@ -75,6 +75,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "wallet/wallet_content.h"
 #include "window/window_peer_menu.h" // ShowChooseRecipientBox.
 #include "window/window_session_controller.h"
+#include "hoursgram/market/nft_floor.h"
+#include "hoursgram/music/music_common.h"
 
 #include "styles/style_boxes.h"
 #include "styles/style_chat_helpers.h"
@@ -613,6 +615,48 @@ void AddUniqueGiftPropertyRows(
 			backdrops,
 			SpinnerState::FinishedBackdrop),
 		margin);
+	if (!spinner && !unique->title.isEmpty()) {
+		const auto collectionTitle = unique->title;
+		const auto modelTitle = unique->model.name;
+		auto floorLink = object_ptr<Ui::LinkButton>(
+			table,
+			HoursGram::Music::Tr("MRKT / Portals / Tonnel...", "MRKT / Portals / Tonnel..."),
+			st::defaultLinkButton);
+		const auto rawLink = floorLink.data();
+		rawLink->setClickedCallback([=] {
+			HoursGram::Market::ShowFloorFinderBox(
+				show,
+				collectionTitle,
+				modelTitle);
+		});
+		const auto weakLink = base::make_weak(rawLink);
+		HoursGram::Market::FetchGiftFloor(
+			collectionTitle,
+			QString(),
+			[=](HoursGram::Market::GiftFloorResult res) {
+				const auto link = weakLink.get();
+				if (!link) {
+					return;
+				}
+				if (res.bestTon > 0.) {
+					const auto num = (res.bestTon >= 1000.)
+						? QString::number(res.bestTon, 'f', 0)
+						: (res.bestTon >= 100.)
+						? QString::number(res.bestTon, 'f', 1)
+						: QString::number(res.bestTon, 'f', 2);
+					link->setText(num + u" TON ("_q + res.bestMarket + u")"_q);
+				} else {
+					link->setText(HoursGram::Music::Tr(
+						"Check MRKT / Portals / Tonnel",
+						"Проверить MRKT / Portals / Tonnel"));
+				}
+			});
+		AddTableRow(
+			table,
+			rpl::single(HoursGram::Music::Tr("Floor", "Флор")),
+			std::move(floorLink),
+			margin);
+	}
 }
 
 namespace {

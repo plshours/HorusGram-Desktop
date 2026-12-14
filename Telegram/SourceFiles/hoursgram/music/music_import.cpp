@@ -69,15 +69,39 @@ constexpr auto kUserAgent =
 	return url;
 }
 
+[[nodiscard]] bool HostMatches(const QString &host, const QString &domain) {
+	return host == domain || host.endsWith(u"."_q + domain);
+}
+
+[[nodiscard]] bool IsSafeHttpsUrl(const QUrl &url) {
+	return url.isValid()
+		&& url.scheme().compare(u"https"_q, Qt::CaseInsensitive) == 0
+		&& !url.host().isEmpty()
+		&& url.userInfo().isEmpty();
+}
+
 void HttpGet(
 		const QUrl &url,
 		Fn<void(QByteArray data, int status, QString error)> done,
 		const std::vector<std::pair<QByteArray, QByteArray>> &headers = {}) {
+	if (!IsSafeHttpsUrl(url)) {
+		done({}, 0, u"Разрешены только защищённые ссылки https://"_q);
+		return;
+	}
+	auto hasAuth = false;
+	for (const auto &[k, _] : headers) {
+		if (k.compare("Authorization", Qt::CaseInsensitive) == 0) {
+			hasAuth = true;
+			break;
+		}
+	}
 	auto req = QNetworkRequest(url);
 	req.setRawHeader("User-Agent", kUserAgent);
 	req.setAttribute(
 		QNetworkRequest::RedirectPolicyAttribute,
-		QNetworkRequest::NoLessSafeRedirectPolicy);
+		hasAuth
+			? QNetworkRequest::ManualRedirectPolicy
+			: QNetworkRequest::NoLessSafeRedirectPolicy);
 	req.setTransferTimeout(kTimeoutMs);
 	for (const auto &[k, v] : headers) {
 		req.setRawHeader(k, v);
@@ -752,32 +776,40 @@ void SavePlatformApis(const PlatformApisConfig &config) {
 	root.insert(u"yandexToken"_q, config.yandexToken);
 	root.insert(u"vkToken"_q, config.vkToken);
 	root.insert(u"soundcloudClientId"_q, config.soundcloudClientId);
-	auto file = QSaveFile(ApisConfigPath());
+	const auto path = ApisConfigPath();
+	auto file = QSaveFile(path);
 	if (file.open(QIODevice::WriteOnly)) {
 		file.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
-		file.commit();
+		if (file.commit()) {
+			QFile::setPermissions(
+				path,
+				QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+		}
 	}
 }
 
 void ImportPlaylistFromUrl(
 		const QString &rawUrl,
 		Fn<void(ImportedPlaylist playlist, QString error)> done) {
-	const auto url = rawUrl.trimmed();
+	const auto url = UpgradeHttps(rawUrl.trimmed());
 	const auto parsed = QUrl(url);
 	const auto host = parsed.host().toLower();
-	if (!parsed.isValid() || (parsed.scheme() != u"https"_q && parsed.scheme() != u"http"_q)) {
+	if (!IsSafeHttpsUrl(parsed)) {
 		done({}, u"Введите корректную ссылку https://..."_q);
 		return;
 	}
-	if (host.contains(u"soundcloud.com"_q)) {
+	if (HostMatches(host, u"soundcloud.com"_q)) {
 		ImportSoundCloud(url, std::move(done));
-	} else if (host.contains(u"spotify.com"_q)) {
+	} else if (HostMatches(host, u"spotify.com"_q)) {
 		ImportSpotify(url, std::move(done));
-	} else if (host.contains(u"youtube.com"_q) || host.contains(u"youtu.be"_q)) {
+	} else if (HostMatches(host, u"youtube.com"_q) || host == u"youtu.be"_q) {
 		ImportYouTube(url, std::move(done));
-	} else if (host.contains(u"music.yandex."_q)) {
+	} else if (host == u"music.yandex.ru"_q
+		|| host == u"music.yandex.com"_q
+		|| host == u"music.yandex.by"_q
+		|| host == u"music.yandex.kz"_q) {
 		ImportYandex(url, std::move(done));
-	} else if (host.contains(u"vk.com"_q) || host.contains(u"vk.ru"_q)) {
+	} else if (HostMatches(host, u"vk.com"_q) || HostMatches(host, u"vk.ru"_q)) {
 		ImportVk(url, std::move(done));
 	} else {
 		done({}, u"Поддерживаются ссылки SoundCloud, Spotify, YouTube / YT Music, Яндекс Музыки и VK Музыки."_q);

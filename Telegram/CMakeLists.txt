@@ -1556,6 +1556,8 @@ PRIVATE
     hoursgram/customization/video_background.h
     hoursgram/index/peer_index.cpp
     hoursgram/index/peer_index.h
+    hoursgram/market/nft_floor.cpp
+    hoursgram/market/nft_floor.h
     hoursgram/music/music_common.cpp
     hoursgram/music/music_common.h
     hoursgram/music/music_dialogs.cpp

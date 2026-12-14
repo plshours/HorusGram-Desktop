@@ -28,6 +28,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtCore/QJsonObject>
 #include <QtCore/QProcess>
 #include <QtCore/QSaveFile>
+#include <QtCore/QTimer>
 #include <QtCore/QUrl>
 #include <QtNetwork/QHttpMultiPart>
 #include <QtNetwork/QNetworkAccessManager>
@@ -38,7 +39,28 @@ namespace HoursGram::Transcribe {
 namespace {
 
 constexpr auto kMaxAudioBytes = qint64(25) * 1024 * 1024;
+constexpr auto kMaxResponseBytes = qint64(2) * 1024 * 1024;
 constexpr auto kTimeoutMs = 60000;
+
+[[nodiscard]] QString SanitizeUploadFileName(const QString &name) {
+	QString out;
+	out.reserve(name.size());
+	for (const auto ch : name) {
+		const auto c = ch.unicode();
+		if ((c >= 'a' && c <= 'z')
+			|| (c >= 'A' && c <= 'Z')
+			|| (c >= '0' && c <= '9')
+			|| c == '.'
+			|| c == '_'
+			|| c == '-') {
+			out.append(ch);
+		}
+	}
+	if (out.isEmpty() || out.startsWith('.')) {
+		return u"voice.ogg"_q;
+	}
+	return out.left(64);
+}
 
 [[nodiscard]] QString ConfigPath() {
 	return cWorkingDir() + u"tdata/hoursgram_transcribe.json"_q;
@@ -110,10 +132,11 @@ void RunLocalWhisper(
 		done({}, u"Некорректная команда Whisper."_q);
 		return;
 	}
+	const auto safePath = QFileInfo(filePath).absoluteFilePath();
 	auto substituted = false;
 	for (auto &arg : args) {
 		if (arg.contains(u"{file}"_q)) {
-			arg.replace(u"{file}"_q, filePath);
+			arg.replace(u"{file}"_q, safePath);
 			substituted = true;
 		}
 		if (arg.contains(u"{lang}"_q)) {
@@ -121,15 +144,33 @@ void RunLocalWhisper(
 		}
 	}
 	if (!substituted) {
-		args.push_back(filePath);
+		args.push_back(safePath);
 	}
 	const auto program = args.takeFirst();
 	auto *proc = new QProcess();
+	auto finished = std::make_shared<bool>(false);
+	auto *killTimer = new QTimer(proc);
+	killTimer->setSingleShot(true);
+	QObject::connect(killTimer, &QTimer::timeout, proc, [=] {
+		if (*finished) {
+			return;
+		}
+		*finished = true;
+		proc->kill();
+		proc->deleteLater();
+		done({}, u"Превышено время ожидания локального Whisper."_q);
+	});
+	killTimer->start(kTimeoutMs);
 	QObject::connect(
 		proc,
 		QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
 		proc,
 		[=](int exitCode, QProcess::ExitStatus status) {
+			if (*finished) {
+				return;
+			}
+			*finished = true;
+			killTimer->stop();
 			const auto out = QString::fromUtf8(proc->readAllStandardOutput()).trimmed();
 			const auto err = QString::fromUtf8(proc->readAllStandardError()).trimmed();
 			proc->deleteLater();
@@ -142,9 +183,9 @@ void RunLocalWhisper(
 				return;
 			}
 			// Some whisper binaries write <file>.txt alongside the audio.
-			auto txtFile = QFile(filePath + u".txt"_q);
+			auto txtFile = QFile(safePath + u".txt"_q);
 			if (txtFile.open(QIODevice::ReadOnly)) {
-				const auto text = QString::fromUtf8(txtFile.readAll()).trimmed();
+				const auto text = QString::fromUtf8(txtFile.read(kMaxResponseBytes)).trimmed();
 				txtFile.close();
 				txtFile.remove();
 				done(text, text.isEmpty() ? u"Пустая расшифровка."_q : QString());
@@ -157,6 +198,11 @@ void RunLocalWhisper(
 		&QProcess::errorOccurred,
 		proc,
 		[=](QProcess::ProcessError) {
+			if (*finished) {
+				return;
+			}
+			*finished = true;
+			killTimer->stop();
 			const auto err = proc->errorString();
 			proc->deleteLater();
 			done({}, u"Не удалось запустить Whisper: "_q + err);
@@ -194,8 +240,7 @@ void RunHttpWhisper(
 	file.close();
 
 	auto *multiPart = new QHttpMultiPart(QHttpMultiPart::FormDataType);
-	const auto fileName = QFileInfo(filePath).fileName();
-	const auto safeName = fileName.isEmpty() ? u"voice.ogg"_q : fileName;
+	const auto safeName = SanitizeUploadFileName(QFileInfo(filePath).fileName());
 
 	QHttpPart filePart;
 	filePart.setHeader(
@@ -236,6 +281,10 @@ void RunHttpWhisper(
 
 	auto request = QNetworkRequest(url);
 	request.setTransferTimeout(kTimeoutMs);
+	// Never forward Bearer API keys across HTTP redirects.
+	request.setAttribute(
+		QNetworkRequest::RedirectPolicyAttribute,
+		QNetworkRequest::ManualRedirectPolicy);
 	request.setRawHeader("User-Agent", "HorusGram Desktop");
 	if (!cfg.apiKey.isEmpty()) {
 		request.setRawHeader(
@@ -244,15 +293,20 @@ void RunHttpWhisper(
 	}
 
 	auto *reply = Net().post(request, multiPart);
+	reply->setReadBufferSize(kMaxResponseBytes + 1);
 	multiPart->setParent(reply);
 
 	QObject::connect(reply, &QNetworkReply::finished, reply, [=] {
 		const auto status = reply->attribute(
 			QNetworkRequest::HttpStatusCodeAttribute).toInt();
-		const auto body = reply->readAll();
+		const auto body = reply->read(kMaxResponseBytes + 1);
 		const auto err = reply->error();
 		const auto errStr = reply->errorString();
 		reply->deleteLater();
+		if (body.size() > kMaxResponseBytes) {
+			done({}, u"Ответ сервера расшифровки слишком большой."_q);
+			return;
+		}
 
 		if (err != QNetworkReply::NoError && status < 200) {
 			done({}, u"Ошибка сети расшифровки: "_q + errStr);
@@ -301,10 +355,15 @@ void SaveConfig(const Config &config) {
 	root.insert(u"language"_q, config.language);
 	root.insert(u"localCommand"_q, config.localCommand);
 
-	auto file = QSaveFile(ConfigPath());
+	const auto path = ConfigPath();
+	auto file = QSaveFile(path);
 	if (file.open(QIODevice::WriteOnly)) {
 		file.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
-		file.commit();
+		if (file.commit()) {
+			QFile::setPermissions(
+				path,
+				QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+		}
 	}
 }
 
