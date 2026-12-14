@@ -410,6 +410,10 @@ public:
 	[[nodiscard]] int avatarCorners() const { return _avatarCorners.current(); }
 	[[nodiscard]] bool singleCornerRadius() const { return _singleCornerRadius.current(); }
 	[[nodiscard]] bool streamerMode() const { return _streamerMode.current(); }
+	[[nodiscard]] bool showSideBarSaved() const { return _showSideBarSaved.current(); }
+	[[nodiscard]] bool showSideBarMusic() const { return _showSideBarMusic.current(); }
+	[[nodiscard]] bool showSideBarCode() const { return _showSideBarCode.current(); }
+	[[nodiscard]] bool onboardingDone() const { return _onboardingDone.current(); }
 
 	void setSaveDeletedMessages(bool val);
 	void setSaveMessagesHistory(bool val);
@@ -523,6 +527,15 @@ public:
 	void setAvatarCorners(int val);
 	void setSingleCornerRadius(bool val);
 	void setStreamerMode(bool val);
+	void setShowSideBarSaved(bool val);
+	void setShowSideBarMusic(bool val);
+	void setShowSideBarCode(bool val);
+	void setOnboardingDone(bool val);
+
+	[[nodiscard]] rpl::producer<bool> showSideBarSavedValue() const { return _showSideBarSaved.value(); }
+	[[nodiscard]] rpl::producer<bool> showSideBarMusicValue() const { return _showSideBarMusic.value(); }
+	[[nodiscard]] rpl::producer<bool> showSideBarCodeValue() const { return _showSideBarCode.value(); }
+	[[nodiscard]] rpl::producer<bool> onboardingDoneValue() const { return _onboardingDone.value(); }
 
 	[[nodiscard]] rpl::producer<bool> useGlobalGhostModeValue() const { return _useGlobalGhostMode.value(); }
 	[[nodiscard]] rpl::producer<bool> useGlobalGhostModeChanges() const { return _useGlobalGhostMode.changes(); }
@@ -807,6 +820,10 @@ private:
 	rpl::variable<int> _avatarCorners = 23;
 	rpl::variable<bool> _singleCornerRadius = false;
 	rpl::variable<bool> _streamerMode = false;
+	rpl::variable<bool> _showSideBarSaved = true;
+	rpl::variable<bool> _showSideBarMusic = true;
+	rpl::variable<bool> _showSideBarCode = true;
+	rpl::variable<bool> _onboardingDone = false;
 
 	rpl::variable<bool> _useGlobalGhostMode = true;
 	std::map<uint64, std::unique_ptr<GhostModeAccountSettings>> _ghostAccounts;

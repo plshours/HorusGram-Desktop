@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "ayu/ayu_settings.h"
 #include "hoursgram/customization/graphite_frame.h"
+#include "hoursgram/customization/onboarding_wizard.h"
 #include "hoursgram/music/music_window.h"
 
 #include "api/api_updates.h"
@@ -2880,6 +2881,12 @@ void MainWidget::updateGraphiteFrame() {
 		) | rpl::on_next([=] {
 			updateControlsGeometry();
 		}, _graphiteFrame->lifetime());
+		HoursGram::Customization::OnboardingRequests(
+		) | rpl::on_next([=](Window::SessionController *target) {
+			if (target == _controller.get()) {
+				showOnboardingIfNeeded(true);
+			}
+		}, _graphiteFrame->lifetime());
 	}
 	_graphitePanels.clear();
 	if (isOneColumn()) {
@@ -2898,6 +2905,34 @@ void MainWidget::updateGraphiteFrame() {
 		}
 	}
 	_graphiteFrame->refresh();
+	if (!_onboardingOverlay && HoursGram::Customization::ShouldShowOnboarding()) {
+		showOnboardingIfNeeded(false);
+	}
+	if (_onboardingOverlay) {
+		const auto left = isOneColumn() ? 0 : _history->x();
+		_onboardingOverlay->setGeometry(QRect(left, 0, width() - left, height()));
+		_onboardingOverlay->raise();
+	}
+}
+
+void MainWidget::showOnboardingIfNeeded(bool force) {
+	if (!force && !HoursGram::Customization::ShouldShowOnboarding()) {
+		return;
+	}
+	if (_onboardingOverlay) {
+		_onboardingOverlay->raise();
+		return;
+	}
+	_onboardingOverlay = base::make_unique_q<
+		HoursGram::Customization::OnboardingOverlay
+	>(this, _controller, [=] {
+		crl::on_main(this, [=] {
+			_onboardingOverlay = nullptr;
+		});
+	});
+	const auto left = isOneColumn() ? 0 : _history->x();
+	_onboardingOverlay->setGeometry(QRect(left, 0, width() - left, height()));
+	_onboardingOverlay->raise();
 }
 
 void MainWidget::destroyThirdSection() {

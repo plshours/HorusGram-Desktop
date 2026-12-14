@@ -17,6 +17,7 @@ class Image;
 
 namespace HoursGram::Customization {
 class GraphiteFrame;
+class OnboardingOverlay;
 } // namespace HoursGram::Customization
 
 namespace Bot {
@@ -364,8 +365,10 @@ private:
 	object_ptr<Ui::PlainShadow> _thirdShadow = { nullptr };
 	// HORUSGRAM_DESIGN.md: with Graphite the columns float as cards.
 	base::unique_qptr<HoursGram::Customization::GraphiteFrame> _graphiteFrame;
+	base::unique_qptr<HoursGram::Customization::OnboardingOverlay> _onboardingOverlay;
 	std::vector<QRect> _graphitePanels;
 	void updateGraphiteFrame();
+	void showOnboardingIfNeeded(bool force = false);
 	object_ptr<Ui::ResizeArea> _firstColumnResizeArea = { nullptr };
 	object_ptr<Ui::ResizeArea> _thirdColumnResizeArea = { nullptr };
 

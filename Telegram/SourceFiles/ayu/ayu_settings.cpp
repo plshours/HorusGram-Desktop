@@ -1333,6 +1333,30 @@ void AyuSettings::setStreamerMode(bool val) {
 	save();
 }
 
+void AyuSettings::setShowSideBarSaved(bool val) {
+	if (_showSideBarSaved.current() == val) return;
+	_showSideBarSaved = val;
+	save();
+}
+
+void AyuSettings::setShowSideBarMusic(bool val) {
+	if (_showSideBarMusic.current() == val) return;
+	_showSideBarMusic = val;
+	save();
+}
+
+void AyuSettings::setShowSideBarCode(bool val) {
+	if (_showSideBarCode.current() == val) return;
+	_showSideBarCode = val;
+	save();
+}
+
+void AyuSettings::setOnboardingDone(bool val) {
+	if (_onboardingDone.current() == val) return;
+	_onboardingDone = val;
+	save();
+}
+
 void to_json(nlohmann::json &j, const AyuSettings &s) {
 	auto ghostAccounts = nlohmann::json::object();
 	for (const auto &[key, value] : s._ghostAccounts) {
@@ -1441,6 +1465,10 @@ void to_json(nlohmann::json &j, const AyuSettings &s) {
 		{"hideNotificationCounters", s._hideNotificationCounters.current()},
 		{"hideNotificationBadge", s._hideNotificationBadge.current()},
 		{"hideAllChatsFolder", s._hideAllChatsFolder.current()},
+		{"showSideBarSaved", s._showSideBarSaved.current()},
+		{"showSideBarMusic", s._showSideBarMusic.current()},
+		{"showSideBarCode", s._showSideBarCode.current()},
+		{"onboardingDone", s._onboardingDone.current()},
 		{"channelBottomButton", s._channelBottomButton.current()},
 		{"quickAdminShortcuts", s._quickAdminShortcuts.current()},
 		{"disableGreetingSticker", s._disableGreetingSticker.current()},
@@ -1627,6 +1655,10 @@ void from_json(const nlohmann::json &j, AyuSettings &s) {
 	s._avatarCorners = j.value("avatarCorners", defaults._avatarCorners.current());
 	s._singleCornerRadius = j.value("singleCornerRadius", defaults._singleCornerRadius.current());
 	s._streamerMode = j.value("streamerMode", defaults._streamerMode.current());
+	s._showSideBarSaved = j.value("showSideBarSaved", defaults._showSideBarSaved.current());
+	s._showSideBarMusic = j.value("showSideBarMusic", defaults._showSideBarMusic.current());
+	s._showSideBarCode = j.value("showSideBarCode", defaults._showSideBarCode.current());
+	s._onboardingDone = j.value("onboardingDone", defaults._onboardingDone.current());
 
 	if (j.contains("messageShotSettings") && j["messageShotSettings"].is_object()) {
 		j["messageShotSettings"].get_to(s._messageShotSettings);

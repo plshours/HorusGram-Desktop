@@ -14,6 +14,8 @@
 #include "ayu/ui/settings/ayu_builder.h"
 #include "ayu/ui/settings/settings_ayu_utils.h"
 #include "ayu/ui/settings/settings_main.h"
+#include "hoursgram/customization/onboarding_wizard.h"
+#include "hoursgram/music/music_common.h"
 #include "inline_bots/bot_attach_web_view.h"
 #include "main/main_session.h"
 #include "settings/settings_builder.h"
@@ -232,6 +234,18 @@ void BuildAppearance(SectionBuilder &builder, AyuSectionBuilder &ayu) {
 		.getter = &AyuSettings::hidePremiumStatuses,
 		.setter = &AyuSettings::setHidePremiumStatuses,
 	});
+	builder.addButton({
+		.id = u"hoursgram/onboardingWizard"_q,
+		.title = rpl::single(HoursGram::Music::Tr(
+			"Open Setup Wizard",
+			"Запустить мастер настройки HorusGram")),
+		.st = &st::settingsButtonNoIcon,
+		.onClick = [=] {
+			if (controller) {
+				HoursGram::Customization::RequestShowOnboarding(controller);
+			}
+		},
+	});
 
 	// The font pickers live together in Customization now.
 
@@ -254,6 +268,30 @@ void BuildChatFolders(SectionBuilder &builder, AyuSectionBuilder &ayu) {
 		.title = tr::ayu_HideAllChats(),
 		.getter = &AyuSettings::hideAllChatsFolder,
 		.setter = &AyuSettings::setHideAllChatsFolder,
+	});
+	ayu.addSettingToggle({
+		.id = u"hoursgram/showSideBarSaved"_q,
+		.title = rpl::single(HoursGram::Music::Tr(
+			"Show Saved in sidebar",
+			"Показывать «Избранное» в панели")),
+		.getter = &AyuSettings::showSideBarSaved,
+		.setter = &AyuSettings::setShowSideBarSaved,
+	});
+	ayu.addSettingToggle({
+		.id = u"hoursgram/showSideBarMusic"_q,
+		.title = rpl::single(HoursGram::Music::Tr(
+			"Show Music in sidebar",
+			"Показывать «Музыка» в панели")),
+		.getter = &AyuSettings::showSideBarMusic,
+		.setter = &AyuSettings::setShowSideBarMusic,
+	});
+	ayu.addSettingToggle({
+		.id = u"hoursgram/showSideBarCode"_q,
+		.title = rpl::single(HoursGram::Music::Tr(
+			"Show HM Code in sidebar",
+			"Показывать «HM Code» в панели")),
+		.getter = &AyuSettings::showSideBarCode,
+		.setter = &AyuSettings::setShowSideBarCode,
 	});
 
 	ayu.addSectionDivider();

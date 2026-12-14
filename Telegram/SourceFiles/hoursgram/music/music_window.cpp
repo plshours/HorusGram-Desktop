@@ -2130,22 +2130,39 @@ void LyricsView::paintEvent(QPaintEvent *e) {
 		const auto &source = _source.lines[line.index];
 		const auto sung = (i == _active) ? source.sungAt(_position) : -1.;
 		if (sung >= 0.) {
-			// The line in play with its words timed: what is sung is in
-			// the bright color, the rest stays dim until its word comes.
-			p.setOpacity(background);
+			// Avoid TextSelection palette fill bugs across themes: draw the
+			// unsung base line cleanly, then paint the sung portion via clip.
+			const auto len = std::max(1, int(source.text.size()));
+			const auto ratio = std::clamp(sung / float64(len), 0., 1.);
+			p.setOpacity(0.42 * background);
 			p.setPen(st::windowSubTextFg);
-			const auto chars = std::clamp(
-				int(std::floor(sung)),
-				0,
-				int(source.text.size()));
-			line.text.draw(p, {
-				.position = QPoint(textLeft, top),
-				.outerWidth = width(),
-				.availableWidth = available,
-				.palette = &st::hoursgramMusicLyricsSung,
-				.now = crl::now(),
-				.selection = { uint16(0), uint16(chars) },
-			});
+			line.text.drawLeft(
+				p,
+				textLeft,
+				top,
+				available,
+				width(),
+				style::al_left);
+			if (ratio > 0.001) {
+				p.save();
+				const auto clipW = int(std::ceil(
+					std::min(available, line.text.maxWidth()) * ratio));
+				p.setClipRect(QRect(
+					textLeft,
+					top,
+					std::max(0, clipW),
+					line.textHeight + 4), Qt::IntersectClip);
+				p.setOpacity(background);
+				p.setPen(st::windowBoldFg);
+				line.text.drawLeft(
+					p,
+					textLeft,
+					top,
+					available,
+					width(),
+					style::al_left);
+				p.restore();
+			}
 		} else {
 			p.setPen(anim::color(
 				st::windowSubTextFg,
@@ -2173,18 +2190,20 @@ void LyricsView::paintEvent(QPaintEvent *e) {
 	}
 	p.setOpacity(1.);
 
-	const auto fade = Glass() ? 0 : padding.top();
-	const auto bg = PageColor();
-	auto transparent = bg;
-	transparent.setAlpha(0);
-	auto upper = QLinearGradient(0, 0, 0, fade);
-	upper.setColorAt(0., bg);
-	upper.setColorAt(1., transparent);
-	p.fillRect(0, 0, width(), fade, upper);
-	auto lower = QLinearGradient(0, height() - fade, 0, height());
-	lower.setColorAt(0., transparent);
-	lower.setColorAt(1., bg);
-	p.fillRect(0, height() - fade, width(), fade, lower);
+	const auto fade = Glass() ? 0 : std::min(padding.top(), std::max(0, height() / 5));
+	if (fade > 0) {
+		const auto bg = PageColor();
+		auto transparent = bg;
+		transparent.setAlpha(0);
+		auto upper = QLinearGradient(0, 0, 0, fade);
+		upper.setColorAt(0., bg);
+		upper.setColorAt(1., transparent);
+		p.fillRect(0, 0, width(), fade, upper);
+		auto lower = QLinearGradient(0, height() - fade, 0, height());
+		lower.setColorAt(0., transparent);
+		lower.setColorAt(1., bg);
+		p.fillRect(0, height() - fade, width(), fade, lower);
+	}
 }
 
 // Holds the page on screen. A new page slides in over the old one, both
@@ -3458,22 +3477,47 @@ void FillTracks(
 		std::move(tracks));
 	const auto session = context.session;
 	const auto menu = context.trackMenu;
-	auto index = 0;
-	for (const auto &track : *shared) {
-		const auto row = layout->add(
-			object_ptr<TrackRow>(layout, track, numbered ? (index + 1) : 0),
-			PageMargins());
-		row->setClickedCallback([=] {
-			ActivateTrack(session, *shared, index);
-		});
-		if (menu) {
-			row->setMenuCallback([=] {
-				menu(row->track(), playlistId);
+	constexpr auto kChunkSize = 80;
+	const auto total = int(shared->size());
+	const auto shown = std::make_shared<int>(0);
+	const auto appendChunk = std::make_shared<Fn<void()>>();
+	*appendChunk = [=] {
+		const auto start = *shown;
+		const auto end = std::min(total, start + kChunkSize);
+		for (auto idx = start; idx < end; ++idx) {
+			const auto row = layout->add(
+				object_ptr<TrackRow>(layout, (*shared)[idx], numbered ? (idx + 1) : 0),
+				PageMargins());
+			row->setClickedCallback([=] {
+				ActivateTrack(session, *shared, idx);
+			});
+			if (menu) {
+				row->setMenuCallback([=] {
+					menu(row->track(), playlistId);
+				});
+			}
+			rows->push_back(QPointer<TrackRow>(row));
+		}
+		*shown = end;
+		if (end < total) {
+			const auto rem = total - end;
+			const auto moreWrap = layout->add(
+				object_ptr<Ui::VerticalLayout>(layout));
+			const auto moreBtn = moreWrap->add(
+				object_ptr<Ui::RoundButton>(
+					moreWrap,
+					rpl::single(Tr(
+						QString("Show more (%1)").arg(rem),
+						QString("Показать ещё (%1)").arg(rem))),
+					st::hoursgramMusicSecondary),
+				PageMargins());
+			moreBtn->setClickedCallback([=] {
+				delete moreWrap;
+				(*appendChunk)();
 			});
 		}
-		rows->push_back(QPointer<TrackRow>(row));
-		++index;
-	}
+	};
+	(*appendChunk)();
 	if (rows->empty()) {
 		return;
 	}
@@ -4141,10 +4185,16 @@ void FillTracks(
 	struct State {
 		std::vector<QueueTrack> tracks;
 		base::flat_set<FullMsgId> requested;
+		base::Timer rebuildTimer;
 		Fn<void()> rebuild;
 		int missing = 0;
 	};
 	const auto state = body->lifetime().make_state<State>();
+	state->rebuildTimer.setCallback([=] {
+		if (state->rebuild) {
+			state->rebuild();
+		}
+	});
 
 	state->rebuild = [=] {
 		const auto playlist = Playlists::Instance().playlist(
@@ -4196,7 +4246,11 @@ void FillTracks(
 				session->api().requestMessageData(
 					peer,
 					track.msgId,
-					crl::guard(body, [=] { state->rebuild(); }));
+					crl::guard(body, [=] {
+						if (!state->rebuildTimer.isActive()) {
+							state->rebuildTimer.callOnce(80);
+						}
+					}));
 			}
 		}
 		if (state->tracks.empty()) {

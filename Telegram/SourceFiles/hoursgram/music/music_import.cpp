@@ -140,7 +140,13 @@ void FetchScClientId(Fn<void(QString)> done) {
 					uR"(client_id["']?\s*[:=]\s*["']([A-Za-z0-9]{32})["'])"_q
 				).match(QString::fromUtf8(js));
 				if (m.hasMatch()) {
-					done(m.captured(1));
+					const auto cid = m.captured(1);
+					auto cache = QSaveFile(SoundCloudCacheDir() + u"/client_id.txt"_q);
+					if (cache.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+						cache.write(cid.toUtf8());
+						cache.commit();
+					}
+					done(cid);
 				} else {
 					(*step)(idx + 1);
 				}

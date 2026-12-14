@@ -222,6 +222,13 @@ void FiltersMenu::setup() {
 	) | rpl::on_next([=] {
 		layout(_parent->height());
 	}, _outer.lifetime());
+	rpl::merge(
+		AyuSettings::getInstance().showSideBarSavedValue() | rpl::to_empty,
+		AyuSettings::getInstance().showSideBarMusicValue() | rpl::to_empty,
+		AyuSettings::getInstance().showSideBarCodeValue() | rpl::to_empty
+	) | rpl::on_next([=] {
+		layout(_parent->height());
+	}, _outer.lifetime());
 
 	auto premium = Data::AmPremiumValue(&_session->session());
 
@@ -367,22 +374,28 @@ void FiltersMenu::setupHoursGramBottom() {
 			const QString &inRussian,
 			const style::icon &icon,
 			const style::icon &iconActive,
+			rpl::producer<bool> shown,
 			Fn<void()> callback) {
-		const auto button = _hoursgramBottom->add(
-			object_ptr<Ui::SideBarButton>(
+		const auto wrap = _hoursgramBottom->add(
+			object_ptr<Ui::SlideWrap<Ui::SideBarButton>>(
 				_hoursgramBottom.get(),
-				TextWithEntities{ russian ? inRussian : english },
-				buttonStyle()));
+				object_ptr<Ui::SideBarButton>(
+					_hoursgramBottom.get(),
+					TextWithEntities{ russian ? inRussian : english },
+					buttonStyle())));
+		const auto button = wrap->entity();
 		button->setIconOverride(&icon, &iconActive);
 		button->setClickedCallback(std::move(callback));
+		wrap->toggleOn(std::move(shown), anim::type::instant);
 	};
-	add(u"Saved"_q, u"Избранное"_q, st::hoursgramSideBarSaved, st::hoursgramSideBarSavedActive, [=] {
+	auto &settings = AyuSettings::getInstance();
+	add(u"Saved"_q, u"Избранное"_q, st::hoursgramSideBarSaved, st::hoursgramSideBarSavedActive, settings.showSideBarSavedValue(), [=] {
 		_session->showPeerHistory(_session->session().user());
 	});
-	add(u"Music"_q, u"Музыка"_q, st::hoursgramSideBarMusic, st::hoursgramSideBarMusicActive, [=] {
+	add(u"Music"_q, u"Музыка"_q, st::hoursgramSideBarMusic, st::hoursgramSideBarMusicActive, settings.showSideBarMusicValue(), [=] {
 		HoursGram::Music::ShowMusic(_session);
 	});
-	add(u"HM Code"_q, u"HM Code"_q, st::hoursgramSideBarCode, st::hoursgramSideBarCodeActive, [=] {
+	add(u"HM Code"_q, u"HM Code"_q, st::hoursgramSideBarCode, st::hoursgramSideBarCodeActive, settings.showSideBarCodeValue(), [=] {
 		HoursGram::Code::Show(_session);
 	});
 	_hoursgramBottom->resizeToWidth(st::windowFiltersWidth);
