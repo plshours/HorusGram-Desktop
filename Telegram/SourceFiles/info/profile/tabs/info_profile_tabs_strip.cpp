@@ -222,7 +222,8 @@ float64 TabsStrip::islandRadius(float64 height) const {
 void TabsStrip::setSelected(int index) {
 	const auto was = (_selected >= 0);
 	const auto now = (index >= 0);
-	if (_tiles && index != _selected) {
+	const auto changed = (index != _selected);
+	if (_tiles && changed) {
 		setToolTip((index >= 0 && index < int(_buttons.size()))
 			? _buttons[index].tab.text.text
 			: QString());
@@ -230,6 +231,9 @@ void TabsStrip::setSelected(int index) {
 	_selected = index;
 	if (was != now) {
 		setCursor(now ? style::cur_pointer : style::cur_default);
+	}
+	if (_tiles && changed) {
+		invalidate();
 	}
 }
 
@@ -470,8 +474,13 @@ void TabsStrip::paintEvent(QPaintEvent *e) {
 	const auto radius = islandRadius(island.height());
 	_shadow.paint(p, island, int(radius));
 
+	const auto dark = (_st.bg->c.lightness() < 128);
+	const auto islandBg = (_tiles && dark)
+		? anim::color(_st.bg, st::windowBgOver, 0.55)
+		: _st.bg->c;
+
 	auto hq = PainterHighQualityEnabler(p);
-	p.setBrush(_st.bg);
+	p.setBrush(islandBg);
 	p.setPen(Qt::NoPen);
 	p.drawRoundedRect(island, radius, radius);
 
@@ -504,21 +513,58 @@ void TabsStrip::validateContent(QRect island) {
 	const auto origin = contentOrigin() - island.topLeft();
 	const auto progress = _activeAnimation.value(1.);
 	const auto animating = _activeAnimation.animating();
+	if (_tiles
+		&& _selected >= 0
+		&& _selected != _active
+		&& _selected < int(_buttons.size())) {
+		const auto hoverRect = QRectF(
+			highlightRect(_selected).translated(origin));
+		const auto hoverRadius = highlightRadius(hoverRect.height());
+		auto hoverColor = st::windowFg->c;
+		hoverColor.setAlphaF(0.07);
+		p.setBrush(hoverColor);
+		p.setPen(Qt::NoPen);
+		p.drawRoundedRect(hoverRect, hoverRadius, hoverRadius);
+	}
 	if (_active >= 0) {
 		const auto highlight = currentHighlightRect().translated(
 			origin.x(),
 			origin.y());
 		const auto radius = highlightRadius(highlight.height());
 		if (_tiles) {
-			// The chosen tile is tinted with the accent, like the folders.
-			auto color = st::windowBgActive->c;
-			color.setAlphaF(0.2);
-			p.setBrush(color);
+			// HorusGram: Graphite glass accent pill + sleek mobile-style
+			// bottom indicator bar that glides smoothly between icons.
+			auto pillColor = st::windowBgActive->c;
+			pillColor.setAlphaF(0.16);
+			auto rimColor = st::windowBgActive->c;
+			rimColor.setAlphaF(0.28);
+			p.setBrush(pillColor);
+			p.setPen(QPen(rimColor, float64(st::lineWidth)));
+			const auto half = 0.5 * float64(st::lineWidth);
+			p.drawRoundedRect(
+				highlight.adjusted(half, half, -half, -half),
+				radius - half,
+				radius - half);
+
+			const auto barHeight = std::max(
+				float64(st::lineWidth) * 2.5,
+				highlight.height() * 0.08);
+			const auto barWidth = std::max(
+				highlight.width() * 0.46,
+				float64(st::lineWidth) * 14.);
+			const auto barRect = QRectF(
+				highlight.x() + (highlight.width() - barWidth) / 2.,
+				highlight.bottom() - barHeight - float64(st::lineWidth),
+				barWidth,
+				barHeight);
+			p.setBrush(st::windowBgActive->c);
+			p.setPen(Qt::NoPen);
+			p.drawRoundedRect(barRect, barHeight / 2., barHeight / 2.);
 		} else {
 			p.setBrush(_st.bgActive);
+			p.setPen(Qt::NoPen);
+			p.drawRoundedRect(highlight, radius, radius);
 		}
-		p.setPen(Qt::NoPen);
-		p.drawRoundedRect(highlight, radius, radius);
 	}
 	for (auto i = 0, c = int(_buttons.size()); i != c; ++i) {
 		auto &button = _buttons[i];
@@ -541,6 +587,8 @@ void TabsStrip::validateContent(QRect island) {
 				: _st.fgActive->c)
 			: (animating && i == _wasActive)
 			? anim::color(_st.fgActive, _st.fg, progress)
+			: (_tiles && i == _selected)
+			? anim::color(_st.fg, _st.fgActive, 0.4)
 			: _st.fg->c;
 		p.setPen(color);
 		const auto geometry = button.geometry.translated(origin);
@@ -549,7 +597,9 @@ void TabsStrip::validateContent(QRect island) {
 				icon->paint(
 					p,
 					geometry.x() + (geometry.width() - icon->width()) / 2,
-					geometry.y() + _st.tileIconTop,
+					geometry.y()
+						+ (geometry.height() - icon->height()) / 2
+						- st::lineWidth,
 					island.width(),
 					color);
 			}
@@ -565,7 +615,10 @@ void TabsStrip::validateContent(QRect island) {
 
 	if (_scrollMax > 0) {
 		const auto &icon = st::defaultEmojiSuggestions;
-		const auto &c = _st.bg->c;
+		const auto dark = (_st.bg->c.lightness() < 128);
+		const auto c = (_tiles && dark)
+			? anim::color(_st.bg, st::windowBgOver, 0.55)
+			: _st.bg->c;
 		constexpr auto kF = 0.5;
 		const auto height = island.height();
 		const auto rightWidth = icon.fadeRight.width();

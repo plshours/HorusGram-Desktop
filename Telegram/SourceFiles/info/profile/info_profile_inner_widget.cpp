@@ -16,6 +16,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_peer.h"
 #include "data/data_photo.h"
 #include "data/data_saved_sublist.h"
+#include "data/data_stories_ids.h"
 #include "data/data_user.h"
 #include "info/profile/tabs/adapters/info_profile_tab_chats.h"
 #include "info/profile/tabs/adapters/info_profile_tab_media.h"
@@ -59,6 +60,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/vertical_list.h"
 
 #include "hoursgram/customization/profile_music_balance.h"
+#include "styles/style_hoursgram_design.h"
 #include "styles/style_info.h"
 
 // HorusGram includes
@@ -158,7 +160,7 @@ void Decorate(
 	case Type::MusicFile: return st::infoIconMediaAudio;
 	case Type::RoundVoiceFile: return st::infoIconMediaVoice;
 	case Type::GIF: return st::infoIconMediaGif;
-	case Type::Poll: return st::infoIconMediaPoll;
+	case Type::Poll: return st::infoTabIconPoll;
 	default: break;
 	}
 	return st::infoIconMediaPhoto;
@@ -278,9 +280,8 @@ object_ptr<Ui::RpWidget> InnerWidget::setupContent(
 			origin);
 	}
 
-	const auto thirdColumn = (_controller->wrap() == Wrap::Side);
 	const auto bot = (_topic || _sublist) ? nullptr : _peer->asBot();
-	const auto tabs = UseProfileMediaTabs() && !thirdColumn;
+	const auto tabs = UseProfileMediaTabs();
 	auto sharedTracker = Ui::MultiSlideTracker();
 	if (!tabs) {
 		auto sharedMediaWidget = SetupSharedMediaClassic(
@@ -354,16 +355,38 @@ object_ptr<Ui::RpWidget> InnerWidget::setupContent(
 		};
 		if (_savedMessages) {
 			tabs.push_back(MakeChatsTabDescriptor());
+			Decorate(tabs.back(), st::hoursgramIconChats);
 		}
 		if (!_topic && !_savedMessages) {
 			tabs.push_back(MakeStoriesTabDescriptor(tabsPeer));
-			Decorate(tabs.back(), st::infoIconMediaStories);
+			const auto isChannel = tabsPeer->isChannel();
+			auto storiesCount = rpl::single(0) | rpl::then(
+				Data::AlbumStoriesIds(
+					tabsPeer,
+					0, // Data::kStoriesAlbumIdSaved
+					ServerMaxStoryId - 1,
+					0
+				) | rpl::map([](const Data::StoriesIdsSlice &slice) {
+					return slice.fullCount().value_or(0);
+				}));
+			Decorate(
+				tabs.back(),
+				st::infoIconMediaStories,
+				std::move(storiesCount),
+				[isChannel](int count) {
+					return isChannel
+						? tr::lng_profile_posts(tr::now, lt_count, count)
+						: tr::lng_profile_saved_stories(
+							tr::now,
+							lt_count,
+							count);
+				});
 		}
 		if (!_topic && !_savedMessages && !_sublist) {
 			tabs.push_back(MakeGiftsTabDescriptor(_peer));
 			Decorate(
 				tabs.back(),
-				st::infoIconMediaGifts,
+				st::infoTabIconGifts,
 				PeerGiftsCountValue(_peer),
 				[](int count) {
 					return tr::lng_profile_peer_gifts(
@@ -379,12 +402,30 @@ object_ptr<Ui::RpWidget> InnerWidget::setupContent(
 			tabs.push_back(MakeMembersTabDescriptor(
 				_peer,
 				MembersInTabValue(_peer)));
-			Decorate(tabs.back(), st::infoIconMediaGroup);
+			Decorate(
+				tabs.back(),
+				st::infoIconMediaGroup,
+				MembersCountValue(_peer),
+				[](int count) {
+					return tr::lng_chat_status_members(
+						tr::now,
+						lt_count_decimal,
+						count);
+				});
 		}
 		addMediaTabs();
 		if (!_topic && !_savedMessages) {
 			tabs.push_back(MakeSavedTabDescriptor(tabsPeer));
-			Decorate(tabs.back(), st::infoIconMediaSaved);
+			Decorate(
+				tabs.back(),
+				st::infoIconMediaSaved,
+				SavedSublistCountValue(tabsPeer),
+				[](int count) {
+					return tr::lng_profile_saved_messages(
+						tr::now,
+						lt_count,
+						count);
+				});
 		}
 		addTab(Storage::SharedMediaType::File);
 		addTab(Storage::SharedMediaType::Link);
@@ -401,12 +442,36 @@ object_ptr<Ui::RpWidget> InnerWidget::setupContent(
 		if (!_topic && !_sublist && !_savedMessages) {
 			if (const auto user = _peer->asUser()) {
 				tabs.push_back(MakeCommonGroupsTabDescriptor(user));
-				Decorate(tabs.back(), st::infoIconMediaGroup);
+				Decorate(
+					tabs.back(),
+					st::infoIconMediaGroup,
+					CommonGroupsCountValue(user),
+					[](int count) {
+						return tr::lng_profile_common_groups(
+							tr::now,
+							lt_count,
+							count);
+					});
 			}
 			if ((_peer->asBot() || _peer->asBroadcast())
 				&& !AyuSettings::getInstance().hideSimilarChannels()) {
 				tabs.push_back(MakeSimilarPeersTabDescriptor(_peer));
-				Decorate(tabs.back(), st::infoIconMediaChannel);
+				const auto isBroadcast = _peer->isBroadcast();
+				Decorate(
+					tabs.back(),
+					isBroadcast ? st::infoTabIconChannel : st::infoTabIconBot,
+					SimilarPeersCountValue(_peer),
+					[isBroadcast](int count) {
+						return isBroadcast
+							? tr::lng_profile_similar_channels(
+								tr::now,
+								lt_count,
+								count)
+							: tr::lng_profile_similar_bots(
+								tr::now,
+								lt_count,
+								count);
+					});
 			}
 		}
 	};
@@ -414,6 +479,7 @@ object_ptr<Ui::RpWidget> InnerWidget::setupContent(
 		auto descriptors = std::vector<MediaTabDescriptor>();
 		if (bot) {
 			descriptors.push_back(MakeBotMediaPreviewsTab(bot));
+			Decorate(descriptors.back(), st::infoTabIconBot);
 		}
 		if (tabs) {
 			appendSharedTabs(descriptors);
