@@ -12,7 +12,9 @@
 #include "ayu/ui/settings/settings_ayu_utils.h"
 #include "ayu/ui/settings/settings_main.h"
 #include "boxes/star_gift_box.h"
+#include "data/data_changes.h"
 #include "data/data_user.h"
+#include "hoursgram/customization/profile_style.h"
 #include "hoursgram/market/local_gifts.h"
 #include "hoursgram/music/music_common.h"
 #include "info/peer_gifts/info_peer_gifts_common.h"
@@ -209,6 +211,24 @@ void BuildGifts(SectionBuilder &builder) {
 			}),
 		.onClick = [=] {
 			HoursGram::LocalGifts::ShowAddGiftByLinkBox(controller, userId);
+		},
+	});
+	const auto self = controller->session().user();
+	builder.addButton({
+		.id = u"hoursgram/sharedGiftsPost"_q,
+		.title = rpl::single(HoursGram::Music::Tr(
+			"Show to all HorusGram users (channel post)",
+			"Показывать всем в HorusGram (пост в канале)")),
+		.st = &st::settingsButtonNoIcon,
+		.label = controller->session().changes().peerFlagsValue(
+			self,
+			Data::PeerUpdate::Flag::About
+		) | rpl::map([=] {
+			const auto postId = HoursGram::Customization::GiftsPostOf(self);
+			return postId > 0 ? (u"#"_q + QString::number(postId)) : QString();
+		}),
+		.onClick = [=] {
+			HoursGram::LocalGifts::ShowSharedGiftsPostBox(controller, userId);
 		},
 	});
 	builder.addButton({

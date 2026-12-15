@@ -19,6 +19,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "hoursgram/music/music_common.h"
 #include "data/components/recent_shared_media_gifts.h"
 #include "data/stickers/data_custom_emoji.h"
+#include "data/data_changes.h"
 #include "data/data_channel.h"
 #include "data/data_credits.h"
 #include "data/data_session.h"
@@ -418,12 +419,20 @@ InnerWidget::InnerWidget(
 		switchTo(now.collectionId);
 	}, lifetime());
 
-	if (_peer->isSelf() && !_addingToCollectionId) {
-		AyuSettings::getInstance().localOwnedGiftsValue(
-			_peer->session().userId().bare
+	if (_peer->isUser() && !_addingToCollectionId) {
+		_peer->session().changes().peerFlagsValue(
+			_peer,
+			Data::PeerUpdate::Flag::About | Data::PeerUpdate::Flag::FullInfo
 		) | rpl::on_next([=] {
 			reloadLocalGifts();
 		}, lifetime());
+		if (_peer->isSelf()) {
+			AyuSettings::getInstance().localOwnedGiftsValue(
+				_peer->session().userId().bare
+			) | rpl::skip(1) | rpl::on_next([=] {
+				reloadLocalGifts();
+			}, lifetime());
+		}
 	}
 }
 
@@ -791,7 +800,7 @@ void InnerWidget::loaded(const MTPpayments_SavedStarGifts &result) {
 	if (_entries->allLoaded) {
 		_entries->total = _entries->list.size();
 	}
-	if (descriptor.collectionId == 0 && _peer->isSelf() && !_addingToCollectionId) {
+	if (descriptor.collectionId == 0 && _peer->isUser() && !_addingToCollectionId) {
 		mergeLocalGifts();
 	} else {
 		refreshButtons();
@@ -804,7 +813,7 @@ void InnerWidget::loaded(const MTPpayments_SavedStarGifts &result) {
 }
 
 void InnerWidget::reloadLocalGifts() {
-	if (!_peer->isSelf() || _addingToCollectionId) {
+	if (!_peer->isUser() || _addingToCollectionId) {
 		return;
 	}
 	HoursGram::LocalGifts::LoadLocalGiftsForPeer(
@@ -830,7 +839,7 @@ void InnerWidget::reloadLocalGifts() {
 }
 
 void InnerWidget::mergeLocalGifts() {
-	if (!_peer->isSelf() || _addingToCollectionId) {
+	if (!_peer->isUser() || _addingToCollectionId) {
 		return;
 	}
 	_all.list.erase(
@@ -1310,7 +1319,7 @@ void InnerWidget::showMenuFor(not_null<GiftButton*> button, QPoint point) {
 				}
 			},
 			&st::menuIconGiftPremium);
-		if (!storageId.isEmpty()) {
+		if (_peer->isSelf() && !storageId.isEmpty()) {
 			addAction({
 				.text = HoursGram::Music::Tr(
 					"Remove local gift",

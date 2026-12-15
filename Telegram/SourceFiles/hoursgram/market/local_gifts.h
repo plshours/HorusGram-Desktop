@@ -28,7 +28,7 @@ class SessionController;
 namespace HoursGram::LocalGifts {
 
 struct ResolvedLocalGift {
-	QString storageId;
+	QString storageId; // Non-empty only for own locally-stored gifts.
 	Data::StarGift gift;
 };
 
@@ -51,9 +51,15 @@ void ResolveSlug(
 	const QString &slug,
 	Fn<void(std::optional<Data::StarGift>, QString error)> done);
 
+// Loads HorusGram gifts for any user: merges gifts from their bio-linked
+// personal channel post (visible to all HorusGram users) and, for self,
+// locally stored gifts in AyuSettings.
 void LoadLocalGiftsForPeer(
 	not_null<PeerData*> peer,
 	Fn<void(std::vector<ResolvedLocalGift>)> done);
+
+[[nodiscard]] rpl::producer<int> PeerExtraGiftsCountValue(
+	not_null<PeerData*> peer);
 
 void ShowLocalGiftBox(
 	std::shared_ptr<ChatHelpers::Show> show,
@@ -61,6 +67,10 @@ void ShowLocalGiftBox(
 	const Data::StarGift &gift);
 
 void ShowAddGiftByLinkBox(
+	not_null<Window::SessionController*> controller,
+	uint64 userId);
+
+void ShowSharedGiftsPostBox(
 	not_null<Window::SessionController*> controller,
 	uint64 userId);
 

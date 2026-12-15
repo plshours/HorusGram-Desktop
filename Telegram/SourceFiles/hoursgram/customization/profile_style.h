@@ -52,6 +52,13 @@ struct ProfileStyle {
 [[nodiscard]] ProfileStyle ProfileStyleOf(not_null<PeerData*> peer);
 [[nodiscard]] QString StripProfileStyle(const QString &about);
 
+// Same invisible bio transport as the profile banner: stores only the post
+// ID inside the user's personal channel holding their t.me/nft/... gift links.
+[[nodiscard]] int64 GiftsPostFromAbout(const QString &about);
+[[nodiscard]] int64 GiftsPostOf(not_null<PeerData*> peer);
+[[nodiscard]] QString EncodeGiftsPost(int64 postId);
+[[nodiscard]] QString ReplaceGiftsPostInBio(const QString &about, int64 postId);
+
 // The frame goes around the photo in the profile, the font is for the name
 // above it.
 void PaintProfileFrame(

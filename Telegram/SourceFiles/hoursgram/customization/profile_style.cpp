@@ -55,6 +55,7 @@ using HoursGram::Music::Tr;
 // A mark, then the data. The first version wrote bits, one character each;
 // the second writes four bits in a character, the variation selectors.
 constexpr auto kMark = char16_t(0x2063);
+constexpr auto kGiftsMark = char16_t(0x2064);
 constexpr auto kZero = char16_t(0x2061);
 constexpr auto kOne = char16_t(0x2062);
 constexpr auto kNibble = char16_t(0xFE00);
@@ -570,8 +571,10 @@ void ShowBox(not_null<Window::SessionController*> controller) {
 			if (chosen.frame < kFrameGradient) {
 				chosen.color1 = chosen.color2 = 0;
 			}
+			const auto existingGiftsPost = GiftsPostFromAbout(self->about());
 			const auto about = StripProfileStyle(self->about()).trimmed()
-				+ Encode(chosen);
+				+ Encode(chosen)
+				+ EncodeGiftsPost(existingGiftsPost);
 			const auto limit = self->isPremium()
 				? kBioLimitPremium
 				: kBioLimit;
@@ -625,7 +628,8 @@ QString StripProfileStyle(const QString &about) {
 	auto result = QString();
 	result.reserve(about.size());
 	for (auto i = 0; i < about.size(); ++i) {
-		if (about[i].unicode() == kMark) {
+		const auto code = about[i].unicode();
+		if (code == kMark || code == kGiftsMark) {
 			while (i + 1 < about.size() && IsData(about[i + 1].unicode())) {
 				++i;
 			}
@@ -634,6 +638,59 @@ QString StripProfileStyle(const QString &about) {
 		result += about[i];
 	}
 	return result;
+}
+
+QString EncodeGiftsPost(int64 postId) {
+	if (postId <= 0) {
+		return QString();
+	}
+	auto nibbles = std::vector<int>();
+	for (auto value = postId; value > 0; value >>= 4) {
+		nibbles.insert(begin(nibbles), int(value & 0x0F));
+	}
+	auto result = QString(QChar(kGiftsMark));
+	result += QChar(char16_t(kNibble + (int(nibbles.size()) & 0x0F)));
+	for (const auto nibble : nibbles) {
+		result += QChar(char16_t(kNibble + nibble));
+	}
+	return result;
+}
+
+int64 GiftsPostFromAbout(const QString &about) {
+	const auto mark = int(about.lastIndexOf(QChar(kGiftsMark)));
+	if (mark < 0 || mark + 2 >= about.size()) {
+		return 0;
+	}
+	const auto lenCh = about[mark + 1].unicode();
+	if (!IsNibble(lenCh)) {
+		return 0;
+	}
+	const auto length = int(lenCh - kNibble);
+	if (length <= 0 || length > 9 || mark + 1 + length >= about.size()) {
+		return 0;
+	}
+	auto postId = int64(0);
+	for (auto i = 0; i != length; ++i) {
+		const auto ch = about[mark + 2 + i].unicode();
+		if (!IsNibble(ch)) {
+			return 0;
+		}
+		postId = (postId << 4) | int(ch - kNibble);
+	}
+	return postId;
+}
+
+int64 GiftsPostOf(not_null<PeerData*> peer) {
+	return peer->isUser()
+		? GiftsPostFromAbout(peer->about())
+		: int64(0);
+}
+
+QString ReplaceGiftsPostInBio(const QString &about, int64 postId) {
+	const auto style = ProfileStyleFromAbout(about);
+	return StripProfileStyle(about).trimmed()
+		+ Encode(style)
+		+ EncodeGiftsPost(postId);
 }
 
 void PaintProfileFrame(

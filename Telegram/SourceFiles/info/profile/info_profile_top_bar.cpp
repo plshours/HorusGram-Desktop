@@ -3771,7 +3771,7 @@ void TopBar::setupPinnedToTopGifts(
 	});
 	const auto requestDone = crl::guard(this, [=](
 			std::vector<Data::SavedStarGift> gifts) {
-		if (!_peer->isSelf()) {
+		if (!_peer->isUser()) {
 			showGifts(std::move(gifts), std::vector<Data::StarGift>());
 			return;
 		}
@@ -3788,6 +3788,14 @@ void TopBar::setupPinnedToTopGifts(
 			}));
 	});
 	_peer->session().recentSharedGifts().request(_peer, requestDone, true);
+	if (_peer->isUser()) {
+		_peer->session().changes().peerFlagsValue(
+			_peer,
+			Data::PeerUpdate::Flag::About | Data::PeerUpdate::Flag::FullInfo
+		) | rpl::skip(1) | rpl::on_next([=] {
+			_peer->session().recentSharedGifts().request(_peer, requestDone, true);
+		}, lifetime());
+	}
 	if (_peer->isSelf()) {
 		AyuSettings::getInstance().localOwnedGiftsValue(
 			_peer->session().userId().bare

@@ -10,6 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_chat_participants.h"
 #include "apiwrap.h"
 #include "ayu/ayu_settings.h"
+#include "hoursgram/market/local_gifts.h"
 #include "info/profile/info_profile_phone_menu.h"
 #include "info/profile/info_profile_badge.h"
 #include "base/unixtime.h"
@@ -715,15 +716,14 @@ rpl::producer<int> PeerGiftsCountValue(not_null<PeerData*> peer) {
 	) | rpl::map([=] {
 		return peer->peerGiftsCount();
 	});
-	if (!peer->isSelf()) {
+	if (!peer->isUser()) {
 		return realCount;
 	}
 	return rpl::combine(
 		std::move(realCount),
-		AyuSettings::getInstance().localOwnedGiftsValue(
-			peer->session().userId().bare)
-	) | rpl::map([](int real, const QStringList &local) {
-		return real + int(local.size());
+		HoursGram::LocalGifts::PeerExtraGiftsCountValue(peer)
+	) | rpl::map([](int real, int extra) {
+		return real + extra;
 	});
 }
 

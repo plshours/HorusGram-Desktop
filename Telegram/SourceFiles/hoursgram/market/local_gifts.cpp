@@ -9,9 +9,13 @@
 #include "ayu/ayu_settings.h"
 #include "base/weak_ptr.h"
 #include "chat_helpers/compose/compose_show.h"
+#include "data/data_changes.h"
+#include "data/data_channel.h"
 #include "data/data_peer.h"
 #include "data/data_session.h"
 #include "data/data_user.h"
+#include "history/history_item.h"
+#include "hoursgram/customization/profile_style.h"
 #include "hoursgram/music/music_common.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
@@ -27,17 +31,25 @@
 #include <QtCore/QRegularExpression>
 #include <QtCore/QUrl>
 #include <QtCore/QUrlQuery>
+#include <QtGui/QClipboard>
+#include <QtGui/QGuiApplication>
 
 #include <map>
+#include <set>
 
 namespace HoursGram::LocalGifts {
 namespace {
 
 using HoursGram::Music::Tr;
 
+constexpr auto kMaxSharedGiftsPerPost = 24;
+constexpr auto kBioLimit = 70;
+constexpr auto kBioLimitPremium = 140;
+
 struct SessionSlugCache {
 	Main::Session *session = nullptr;
 	std::map<QString, Data::StarGift> gifts;
+	std::map<std::pair<ChannelId, int64>, QStringList> postSlugs;
 };
 
 SessionSlugCache &SlugCache() {
@@ -45,15 +57,20 @@ SessionSlugCache &SlugCache() {
 	return cache;
 }
 
-[[nodiscard]] std::optional<Data::StarGift> FindCached(
-		not_null<Main::Session*> session,
-		const QString &slug) {
+void EnsureSessionCache(not_null<Main::Session*> session) {
 	auto &c = SlugCache();
 	if (c.session != session.get()) {
 		c.session = session.get();
 		c.gifts.clear();
-		return std::nullopt;
+		c.postSlugs.clear();
 	}
+}
+
+[[nodiscard]] std::optional<Data::StarGift> FindCached(
+		not_null<Main::Session*> session,
+		const QString &slug) {
+	EnsureSessionCache(session);
+	const auto &c = SlugCache();
 	const auto it = c.gifts.find(slug.toLower());
 	if (it != c.gifts.end()) {
 		return it->second;
@@ -65,11 +82,8 @@ void StoreCached(
 		not_null<Main::Session*> session,
 		const QString &slug,
 		const Data::StarGift &gift) {
+	EnsureSessionCache(session);
 	auto &c = SlugCache();
-	if (c.session != session.get()) {
-		c.session = session.get();
-		c.gifts.clear();
-	}
 	c.gifts.insert_or_assign(slug.toLower(), gift);
 	if (gift.unique && !gift.unique->slug.isEmpty()) {
 		c.gifts.insert_or_assign(gift.unique->slug.toLower(), gift);
@@ -81,6 +95,93 @@ void StoreCached(
 	return slug.contains('-') && re.match(slug).hasMatch();
 }
 
+[[nodiscard]] std::optional<int64> ParsePostId(const QString &text) {
+	const auto trimmed = text.trimmed();
+	if (trimmed.isEmpty()) {
+		return int64(0);
+	}
+	static const auto re = QRegularExpression(
+		u"^(?:(?:https?://)?(?:t\\.me|telegram\\.me)/(?:c/)?[\\w\\d_]+/)?(\\d{1,10})/?$"_q,
+		QRegularExpression::CaseInsensitiveOption);
+	const auto match = re.match(trimmed);
+	if (!match.hasMatch()) {
+		return std::nullopt;
+	}
+	const auto value = match.captured(1).toLongLong();
+	return (value > 0) ? std::make_optional(value) : std::nullopt;
+}
+
+[[nodiscard]] QStringList ExtractSlugsFromMessage(not_null<HistoryItem*> item) {
+	QStringList out;
+	const auto addCandidate = [&](const QString &raw) {
+		if (out.size() >= kMaxSharedGiftsPerPost) {
+			return;
+		}
+		const auto slug = ExtractGiftSlug(raw);
+		if (!slug.isEmpty() && !out.contains(slug, Qt::CaseInsensitive)) {
+			out.push_back(slug);
+		}
+	};
+	const auto &orig = item->originalText();
+	for (const auto &entity : orig.entities) {
+		if (entity.type() == EntityType::CustomUrl && !entity.data().isEmpty()) {
+			addCandidate(entity.data());
+		} else if (entity.type() == EntityType::Url) {
+			addCandidate(orig.text.mid(entity.offset(), entity.length()));
+		}
+	}
+	const auto tokens = orig.text.split(
+		QRegularExpression(uR"([\s,;]+)"_q),
+		Qt::SkipEmptyParts);
+	for (const auto &tok : tokens) {
+		addCandidate(tok);
+	}
+	return out;
+}
+
+void LoadSharedSlugsForUser(
+		not_null<UserData*> user,
+		Fn<void(QStringList)> done) {
+	const auto postId = HoursGram::Customization::GiftsPostOf(user);
+	const auto channelId = user->personalChannelId();
+	if (!postId || !channelId) {
+		done({});
+		return;
+	}
+	const auto session = &user->session();
+	EnsureSessionCache(session);
+	const auto key = std::make_pair(channelId, postId);
+	if (const auto it = SlugCache().postSlugs.find(key);
+			it != SlugCache().postSlugs.end()) {
+		done(it->second);
+		return;
+	}
+	const auto channel = session->data().channel(channelId);
+	const auto msgId = MsgId(postId);
+	if (const auto item = session->data().message(channel, msgId)) {
+		const auto slugs = ExtractSlugsFromMessage(item);
+		SlugCache().postSlugs.insert_or_assign(key, slugs);
+		done(slugs);
+		return;
+	}
+	const auto weakSession = base::make_weak(session);
+	session->api().requestMessageData(channel, msgId, [=] {
+		const auto strong = weakSession.get();
+		if (!strong) {
+			return;
+		}
+		const auto ch = strong->data().channel(channelId);
+		if (const auto item = strong->data().message(ch, msgId)) {
+			const auto slugs = ExtractSlugsFromMessage(item);
+			EnsureSessionCache(strong);
+			SlugCache().postSlugs.insert_or_assign(key, slugs);
+			done(slugs);
+		} else {
+			done({});
+		}
+	});
+}
+
 } // namespace
 
 QString ExtractGiftSlug(const QString &input) {
@@ -88,11 +189,10 @@ QString ExtractGiftSlug(const QString &input) {
 	if (s.isEmpty()) {
 		return QString();
 	}
-	// Strip surrounding angle brackets or punctuation if pasted from chat.
-	while (s.startsWith('<') || s.startsWith('"') || s.startsWith('\'')) {
+	while (s.startsWith('<') || s.startsWith('"') || s.startsWith('\'') || s.startsWith('(')) {
 		s = s.mid(1).trimmed();
 	}
-	while (s.endsWith('>') || s.endsWith('"') || s.endsWith('\'') || s.endsWith(',')) {
+	while (s.endsWith('>') || s.endsWith('"') || s.endsWith('\'') || s.endsWith(',') || s.endsWith(')')) {
 		s.chop(1);
 		s = s.trimmed();
 	}
@@ -150,6 +250,17 @@ bool HasLocalSlug(
 			return true;
 		}
 	}
+	const auto self = session->user();
+	const auto postId = HoursGram::Customization::GiftsPostOf(self);
+	const auto channelId = self->personalChannelId();
+	if (postId && channelId) {
+		EnsureSessionCache(session);
+		const auto it = SlugCache().postSlugs.find(std::make_pair(channelId, postId));
+		if (it != SlugCache().postSlugs.end()
+			&& it->second.contains(slug, Qt::CaseInsensitive)) {
+			return true;
+		}
+	}
 	return false;
 }
 
@@ -180,7 +291,7 @@ Data::SavedStarGift MakeSavedLocalGift(
 		.info = MakeOwnedCopy(gift, ownerPeer),
 	};
 	saved.fromId = ownerPeer->id;
-	saved.mine = true;
+	saved.mine = ownerPeer->isSelf();
 	saved.pinned = true;
 	saved.hidden = false;
 	return saved;
@@ -230,170 +341,257 @@ void ResolveSlug(
 void LoadLocalGiftsForPeer(
 		not_null<PeerData*> peer,
 		Fn<void(std::vector<ResolvedLocalGift>)> done) {
-	if (!peer->isSelf()) {
+	const auto user = peer->asUser();
+	if (!user) {
 		done({});
 		return;
 	}
-	const auto session = &peer->session();
-	const auto userId = session->userId().bare;
-	const auto stored = AyuSettings::getInstance().localOwnedGifts(userId);
-	if (stored.isEmpty()) {
-		done({});
-		return;
-	}
+	const auto session = &user->session();
+	const auto peerId = user->id;
+	const auto isSelf = user->isSelf();
+	const auto weakSession = base::make_weak(session);
 
-	struct LegacySelection {
-		int orderIndex = 0;
-		QString storageId;
-		uint64 giftId = 0;
-		int number = 0;
-	};
-	struct SlugSelection {
-		int orderIndex = 0;
-		QString storageId;
-		QString slug;
-	};
-
-	std::vector<SlugSelection> slugItems;
-	std::vector<LegacySelection> legacyItems;
-	// Reverse order so the most recently added gift appears first.
-	const auto count = int(stored.size());
-	for (auto idx = 0; idx < count; ++idx) {
-		const auto &value = stored[count - 1 - idx];
-		if (value.startsWith(u"slug:"_q, Qt::CaseInsensitive)) {
-			const auto slug = value.mid(5).trimmed();
-			if (IsValidSlug(slug)) {
-				slugItems.push_back({ idx, value, slug });
-			}
-			continue;
-		}
-		const auto parts = value.split(':');
-		if (parts.size() == 2 && parts[0] == u"telegram"_q) {
-			auto ok = false;
-			const auto id = parts[1].toULongLong(&ok);
-			if (ok) {
-				legacyItems.push_back({ idx, value, id, 0 });
-			}
-		} else if (parts.size() == 3 && parts[0] == u"nft"_q) {
-			auto idOk = false;
-			auto numOk = false;
-			const auto id = parts[1].toULongLong(&idOk);
-			const auto number = parts[2].toInt(&numOk);
-			if (idOk && numOk && number > 0) {
-				legacyItems.push_back({ idx, value, id, number });
-			}
-		}
-	}
-
-	if (slugItems.empty() && legacyItems.empty()) {
-		done({});
-		return;
-	}
-
-	struct LoadState {
-		std::vector<std::optional<ResolvedLocalGift>> slots;
-		int pending = 0;
-		bool delivered = false;
-		Fn<void(std::vector<ResolvedLocalGift>)> done;
-		std::unique_ptr<Api::PremiumGiftCodeOptions> legacyApi;
-		rpl::lifetime legacyLifetime;
-	};
-	const auto st = std::make_shared<LoadState>();
-	st->slots.resize(count);
-	st->pending = int(slugItems.size()) + (legacyItems.empty() ? 0 : 1);
-	st->done = std::move(done);
-
-	const auto finishOne = [=] {
-		if (--st->pending > 0 || st->delivered) {
+	LoadSharedSlugsForUser(user, [=](QStringList sharedSlugs) {
+		const auto strong = weakSession.get();
+		if (!strong) {
 			return;
 		}
-		st->delivered = true;
-		std::vector<ResolvedLocalGift> out;
-		out.reserve(st->slots.size());
-		for (auto &slot : st->slots) {
-			if (slot.has_value()) {
-				out.push_back(std::move(*slot));
-			}
-		}
-		st->done(std::move(out));
-	};
+		const auto ownerPeer = strong->data().peer(peerId);
 
-	const auto weakSession = base::make_weak(session);
-	for (const auto &item : slugItems) {
-		ResolveSlug(session, item.slug, [=](std::optional<Data::StarGift> gift, QString) {
-			if (gift.has_value()) {
-				if (const auto strong = weakSession.get()) {
-					st->slots[item.orderIndex] = ResolvedLocalGift{
-						.storageId = item.storageId,
-						.gift = MakeOwnedCopy(*gift, strong->user()),
-					};
+		struct LegacySelection {
+			int orderIndex = 0;
+			QString storageId;
+			uint64 giftId = 0;
+			int number = 0;
+		};
+		struct SlugSelection {
+			int orderIndex = 0;
+			QString storageId;
+			QString slug;
+		};
+
+		std::vector<SlugSelection> slugItems;
+		std::vector<LegacySelection> legacyItems;
+		std::set<QString> seenSlugs;
+		auto orderCounter = 0;
+
+		// 1. Own locally-stored gifts (newest first).
+		if (isSelf) {
+			const auto stored = AyuSettings::getInstance().localOwnedGifts(
+				strong->userId().bare);
+			for (auto i = int(stored.size()) - 1; i >= 0; --i) {
+				const auto &value = stored[i];
+				if (value.startsWith(u"slug:"_q, Qt::CaseInsensitive)) {
+					const auto slug = value.mid(5).trimmed();
+					const auto key = slug.toLower();
+					if (IsValidSlug(slug) && seenSlugs.insert(key).second) {
+						slugItems.push_back({ orderCounter++, value, slug });
+					}
+					continue;
+				}
+				const auto parts = value.split(':');
+				if (parts.size() == 2 && parts[0] == u"telegram"_q) {
+					auto ok = false;
+					const auto id = parts[1].toULongLong(&ok);
+					if (ok) {
+						legacyItems.push_back({ orderCounter++, value, id, 0 });
+					}
+				} else if (parts.size() == 3 && parts[0] == u"nft"_q) {
+					auto idOk = false;
+					auto numOk = false;
+					const auto id = parts[1].toULongLong(&idOk);
+					const auto number = parts[2].toInt(&numOk);
+					if (idOk && numOk && number > 0) {
+						legacyItems.push_back({ orderCounter++, value, id, number });
+					}
 				}
 			}
-			finishOne();
-		});
-	}
+		}
 
-	if (!legacyItems.empty()) {
-		st->legacyApi = std::make_unique<Api::PremiumGiftCodeOptions>(peer);
-		st->legacyApi->requestStarGifts() | rpl::on_error_done(
-			[=](QString) {
-				finishOne();
-			},
-			[=] {
-				if (const auto strong = weakSession.get()) {
-					const auto owner = strong->user();
-					const auto &catalog = st->legacyApi->starGifts();
-					for (const auto &sel : legacyItems) {
-						for (const auto &gift : catalog) {
-							if (gift.id != sel.giftId) {
-								continue;
-							}
-							if (sel.number > 0) {
-								auto model = Data::UniqueGiftModel{
-									.document = gift.document,
-								};
-								model.name = u"HorusGram"_q;
-								model.rarityValue = 1000;
-								auto pattern = Data::UniqueGiftPattern{
-									.document = gift.document,
-								};
-								pattern.name = u"HorusGram"_q;
-								pattern.rarityValue = 1000;
-								const auto unique = std::make_shared<Data::UniqueGift>(Data::UniqueGift{
-									.id = CollectibleId(gift.id),
-									.initialGiftId = gift.id,
-									.slug = u"horusgram-"_q + QString::number(gift.id) + '-' + QString::number(sel.number),
-									.title = u"HorusGram"_q,
-									.ownerName = owner->name(),
-									.ownerId = owner->id,
-									.hostId = owner->id,
-									.number = sel.number,
-									.model = std::move(model),
-									.pattern = std::move(pattern),
-									.backdrop = gift.background
-										? gift.background->backdrop()
-										: Data::UniqueGiftBackdrop(),
-								});
-								auto nft = gift;
-								nft.unique = unique;
-								st->slots[sel.orderIndex] = ResolvedLocalGift{
-									.storageId = sel.storageId,
-									.gift = std::move(nft),
-								};
-							} else {
-								st->slots[sel.orderIndex] = ResolvedLocalGift{
-									.storageId = sel.storageId,
-									.gift = gift,
-								};
-							}
-							break;
-						}
+		// 2. Bio-linked personal channel post gifts (visible to ALL HorusGram users!).
+		for (const auto &slug : sharedSlugs) {
+			const auto key = slug.toLower();
+			if (IsValidSlug(slug) && seenSlugs.insert(key).second) {
+				slugItems.push_back({ orderCounter++, QString(), slug });
+			}
+		}
+
+		if (slugItems.empty() && legacyItems.empty()) {
+			done({});
+			return;
+		}
+
+		struct LoadState {
+			std::vector<std::optional<ResolvedLocalGift>> slots;
+			int pending = 0;
+			bool delivered = false;
+			Fn<void(std::vector<ResolvedLocalGift>)> done;
+			std::unique_ptr<Api::PremiumGiftCodeOptions> legacyApi;
+			rpl::lifetime legacyLifetime;
+		};
+		const auto st = std::make_shared<LoadState>();
+		st->slots.resize(orderCounter);
+		st->pending = int(slugItems.size()) + (legacyItems.empty() ? 0 : 1);
+		st->done = done;
+
+		const auto finishOne = [=] {
+			if (--st->pending > 0 || st->delivered) {
+				return;
+			}
+			st->delivered = true;
+			std::vector<ResolvedLocalGift> out;
+			out.reserve(st->slots.size());
+			for (auto &slot : st->slots) {
+				if (slot.has_value()) {
+					out.push_back(std::move(*slot));
+				}
+			}
+			st->done(std::move(out));
+		};
+
+		for (const auto &item : slugItems) {
+			ResolveSlug(strong, item.slug, [=](std::optional<Data::StarGift> gift, QString) {
+				if (gift.has_value()) {
+					if (const auto s = weakSession.get()) {
+						const auto owner = s->data().peer(peerId);
+						st->slots[item.orderIndex] = ResolvedLocalGift{
+							.storageId = item.storageId,
+							.gift = MakeOwnedCopy(*gift, owner),
+						};
 					}
 				}
 				finishOne();
-			},
-			st->legacyLifetime);
+			});
+		}
+
+		if (!legacyItems.empty()) {
+			st->legacyApi = std::make_unique<Api::PremiumGiftCodeOptions>(ownerPeer);
+			st->legacyApi->requestStarGifts() | rpl::on_error_done(
+				[=](QString) {
+					finishOne();
+				},
+				[=] {
+					if (const auto s = weakSession.get()) {
+						const auto owner = s->data().peer(peerId);
+						const auto &catalog = st->legacyApi->starGifts();
+						for (const auto &sel : legacyItems) {
+							for (const auto &gift : catalog) {
+								if (gift.id != sel.giftId) {
+									continue;
+								}
+								if (sel.number > 0) {
+									auto model = Data::UniqueGiftModel{
+										.document = gift.document,
+									};
+									model.name = u"HorusGram"_q;
+									model.rarityValue = 1000;
+									auto pattern = Data::UniqueGiftPattern{
+										.document = gift.document,
+									};
+									pattern.name = u"HorusGram"_q;
+									pattern.rarityValue = 1000;
+									const auto unique = std::make_shared<Data::UniqueGift>(Data::UniqueGift{
+										.id = CollectibleId(gift.id),
+										.initialGiftId = gift.id,
+										.slug = u"horusgram-"_q + QString::number(gift.id) + '-' + QString::number(sel.number),
+										.title = u"HorusGram"_q,
+										.ownerName = owner->name(),
+										.ownerId = owner->id,
+										.hostId = owner->id,
+										.number = sel.number,
+										.model = std::move(model),
+										.pattern = std::move(pattern),
+										.backdrop = gift.background
+											? gift.background->backdrop()
+											: Data::UniqueGiftBackdrop(),
+									});
+									auto nft = gift;
+									nft.unique = unique;
+									st->slots[sel.orderIndex] = ResolvedLocalGift{
+										.storageId = sel.storageId,
+										.gift = std::move(nft),
+									};
+								} else {
+									st->slots[sel.orderIndex] = ResolvedLocalGift{
+										.storageId = sel.storageId,
+										.gift = gift,
+									};
+								}
+								break;
+							}
+						}
+					}
+					finishOne();
+				},
+				st->legacyLifetime);
+		}
+	});
+}
+
+rpl::producer<int> PeerExtraGiftsCountValue(not_null<PeerData*> peer) {
+	const auto user = peer->asUser();
+	if (!user) {
+		return rpl::single(0);
 	}
+	return rpl::producer<int>([=](auto consumer) {
+		auto lifetime = rpl::lifetime();
+		const auto session = &user->session();
+		const auto peerId = user->id;
+		const auto isSelf = user->isSelf();
+		const auto weakSession = base::make_weak(session);
+		const auto alive = std::make_shared<bool>(true);
+		lifetime.add([alive] { *alive = false; });
+
+		const auto recompute = [=] {
+			const auto strong = weakSession.get();
+			if (!strong || !*alive) {
+				return;
+			}
+			const auto u = strong->data().user(peerToUser(peerId));
+			LoadSharedSlugsForUser(u, [=](QStringList sharedSlugs) {
+				const auto s = weakSession.get();
+				if (!s || !*alive) {
+					return;
+				}
+				std::set<QString> uniqueKeys;
+				auto extraCount = 0;
+				if (isSelf) {
+					for (const auto &entry : AyuSettings::getInstance().localOwnedGifts(
+							s->userId().bare)) {
+						if (entry.startsWith(u"slug:"_q, Qt::CaseInsensitive)) {
+							if (uniqueKeys.insert(entry.mid(5).trimmed().toLower()).second) {
+								++extraCount;
+							}
+						} else if (!entry.isEmpty()) {
+							++extraCount;
+						}
+					}
+				}
+				for (const auto &slug : sharedSlugs) {
+					if (uniqueKeys.insert(slug.toLower()).second) {
+						++extraCount;
+					}
+				}
+				consumer.put_next_copy(extraCount);
+			});
+		};
+
+		session->changes().peerFlagsValue(
+			user,
+			Data::PeerUpdate::Flag::About | Data::PeerUpdate::Flag::FullInfo
+		) | rpl::on_next([=] {
+			recompute();
+		}, lifetime);
+
+		if (isSelf) {
+			AyuSettings::getInstance().localOwnedGiftsValue(
+				session->userId().bare
+			) | rpl::skip(1) | rpl::on_next([=] {
+				recompute();
+			}, lifetime);
+		}
+		return lifetime;
+	}) | rpl::distinct_until_changed();
 }
 
 void ShowLocalGiftBox(
@@ -435,8 +633,8 @@ void ShowAddGiftByLinkBox(
 		const auto status = box->addRow(object_ptr<Ui::FlatLabel>(
 			box,
 			Tr(
-				"Paste t.me/nft/... or fragment.com/gift/... links. The gift will appear in your profile header and Gifts tab with you shown as the owner (locally).",
-				"Вставьте ссылки t.me/nft/... или fragment.com/gift/... Подарок появится сверху в профиле и снизу в меню подарков, и владельцем будете указаны вы (локально)."),
+				"Paste t.me/nft/... or fragment.com/gift/... links. To let ALL HorusGram users see them on your profile, also link a post from your personal channel (just like Profile Banner).",
+				"Вставьте ссылки t.me/nft/... или fragment.com/gift/... Чтобы их видели ВСЕ пользователи HorusGram в вашем профиле, также укажите пост из личного канала (как в Оформлении профиля → Баннер)."),
 			st::boxDividerLabel));
 
 		const auto weakBox = base::make_weak(box.get());
@@ -520,6 +718,96 @@ void ShowAddGiftByLinkBox(
 		};
 
 		box->addButton(rpl::single(Tr("Add", "Добавить")), submit);
+		box->addButton(tr::lng_cancel(), [=] { box->closeBox(); });
+	}));
+}
+
+void ShowSharedGiftsPostBox(
+		not_null<Window::SessionController*> controller,
+		uint64 userId) {
+	const auto session = &controller->session();
+	const auto self = session->user();
+	const auto currentPost = HoursGram::Customization::GiftsPostOf(self);
+
+	controller->show(Box([=](not_null<Ui::GenericBox*> box) {
+		box->setWidth(st::boxWideWidth);
+		box->setTitle(rpl::single(Tr(
+			"Show Gifts to All HorusGram Users",
+			"Показ подарков всем в HorusGram")));
+
+		box->addRow(object_ptr<Ui::FlatLabel>(
+			box,
+			Tr(
+				"Works the same way as Profile Banner: publish a post with t.me/nft/... links in your personal channel and paste the link to that post here. Every HorusGram user opening your profile will see these gifts at the top, in the Gifts tab, and with you as the owner. Leave empty to disable.",
+				"Работает точно так же, как баннер профиля: опубликуйте пост со ссылками t.me/nft/... в своём личном канале и вставьте сюда ссылку на этот пост. Каждый пользователь HorusGram, открыв ваш профиль, увидит эти подарки сверху, снизу во вкладке подарков и вас как владельца. Пусто — отключить."),
+			st::boxDividerLabel));
+
+		const auto postField = box->addRow(object_ptr<Ui::InputField>(
+			box,
+			st::defaultInputField,
+			Ui::InputField::Mode::NoNewlines,
+			rpl::single(Tr(
+				"Link to post, like t.me/channel/12",
+				"Ссылка на пост, например t.me/channel/12")),
+			currentPost ? QString::number(currentPost) : QString()));
+		box->setFocusCallback([=] { postField->setFocusFast(); });
+
+		box->addLeftButton(
+			rpl::single(Tr("Copy my links", "Скопировать ссылки")),
+			[=] {
+				QStringList links;
+				for (const auto &entry : AyuSettings::getInstance().localOwnedGifts(userId)) {
+					if (entry.startsWith(u"slug:"_q, Qt::CaseInsensitive)) {
+						links.push_back(u"https://t.me/nft/"_q + entry.mid(5).trimmed());
+					}
+				}
+				if (links.isEmpty()) {
+					controller->showToast(Tr(
+						"Add at least one gift by link first.",
+						"Сначала добавьте хотя бы один подарок по ссылке."));
+					return;
+				}
+				QGuiApplication::clipboard()->setText(links.join('\n'));
+				controller->showToast(Tr(
+					"Gift links copied — paste them into a post in your personal channel.",
+					"Ссылки скопированы — вставьте их в пост своего личного канала."));
+			});
+
+		box->addButton(rpl::single(Tr("Save", "Сохранить")), [=] {
+			const auto post = ParsePostId(postField->getLastText());
+			if (!post) {
+				postField->showError();
+				return;
+			}
+			if (*post && !self->personalChannelId()) {
+				controller->showToast(Tr(
+					"Set a personal channel in your profile first.",
+					"Сначала укажите личный канал в настройках профиля."));
+				return;
+			}
+			const auto about = HoursGram::Customization::ReplaceGiftsPostInBio(
+				self->about(),
+				*post);
+			const auto limit = self->isPremium() ? kBioLimitPremium : kBioLimit;
+			if (about.size() > limit) {
+				controller->showToast(Tr(
+					"The bio is too long — shorten it by a few characters.",
+					"«О себе» слишком длинное — сократите его на несколько символов."));
+				return;
+			}
+			if (about != self->about()) {
+				session->api().saveSelfBio(about);
+			}
+			// Drop cached slugs for this post so updates take effect immediately.
+			if (const auto chId = self->personalChannelId()) {
+				EnsureSessionCache(session);
+				SlugCache().postSlugs.erase(std::make_pair(chId, *post));
+			}
+			controller->showToast(*post
+				? Tr("Shared HorusGram gifts post saved.", "Пост с подарками привязан — теперь их видят все в HorusGram.")
+				: Tr("Shared HorusGram gifts disabled.", "Показ подарков другим отключён."));
+			box->closeBox();
+		});
 		box->addButton(tr::lng_cancel(), [=] { box->closeBox(); });
 	}));
 }
