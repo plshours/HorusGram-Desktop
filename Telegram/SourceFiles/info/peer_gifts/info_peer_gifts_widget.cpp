@@ -11,9 +11,12 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_hash.h"
 #include "api/api_premium.h"
 #include "apiwrap.h"
+#include "ayu/ayu_settings.h"
 #include "boxes/share_box.h"
 #include "boxes/star_gift_box.h"
 #include "core/ui_integration.h"
+#include "hoursgram/market/local_gifts.h"
+#include "hoursgram/music/music_common.h"
 #include "data/components/recent_shared_media_gifts.h"
 #include "data/stickers/data_custom_emoji.h"
 #include "data/data_channel.h"
@@ -166,6 +169,8 @@ private:
 	struct Entry {
 		Data::SavedStarGift gift;
 		GiftDescriptor descriptor;
+		bool local = false;
+		QString localStorageId;
 	};
 	struct Entries {
 		std::vector<Entry> list;
@@ -217,6 +222,8 @@ private:
 	void loadCollections();
 	void loadMore();
 	void loaded(const MTPpayments_SavedStarGifts &result);
+	void reloadLocalGifts();
+	void mergeLocalGifts();
 	void markInCollection(const Data::SavedStarGift &gift);
 	void refreshButtons();
 	void validateButtons();
@@ -270,6 +277,7 @@ private:
 	std::vector<Data::GiftCollection> _collections;
 
 	Entries _all;
+	std::vector<Entry> _localEntries;
 	std::map<int, Entries> _perCollection;
 	not_null<Entries*> _entries;
 	not_null<std::vector<Entry>*> _list;
@@ -328,7 +336,11 @@ InnerWidget::InnerWidget(
 	std::move(descriptor),
 	scroll,
 	0,
-	{ .total = peer->peerGiftsCount() }) {
+	{ .total = peer->peerGiftsCount()
+		+ (peer->isSelf()
+			? int(AyuSettings::getInstance().localOwnedGifts(
+				peer->session().userId().bare).size())
+			: 0) }) {
 }
 
 InnerWidget::InnerWidget(
@@ -405,6 +417,14 @@ InnerWidget::InnerWidget(
 	) | rpl::on_next([=](Descriptor now) {
 		switchTo(now.collectionId);
 	}, lifetime());
+
+	if (_peer->isSelf() && !_addingToCollectionId) {
+		AyuSettings::getInstance().localOwnedGiftsValue(
+			_peer->session().userId().bare
+		) | rpl::on_next([=] {
+			reloadLocalGifts();
+		}, lifetime());
+	}
 }
 
 void InnerWidget::switchTo(int collectionId) {
@@ -771,11 +791,67 @@ void InnerWidget::loaded(const MTPpayments_SavedStarGifts &result) {
 	if (_entries->allLoaded) {
 		_entries->total = _entries->list.size();
 	}
-	refreshButtons();
-	refreshAbout();
+	if (descriptor.collectionId == 0 && _peer->isSelf() && !_addingToCollectionId) {
+		mergeLocalGifts();
+	} else {
+		refreshButtons();
+		refreshAbout();
+	}
 
 	if (hasUnique) {
 		Ui::PreloadUniqueGiftResellPrices(&_peer->session());
+	}
+}
+
+void InnerWidget::reloadLocalGifts() {
+	if (!_peer->isSelf() || _addingToCollectionId) {
+		return;
+	}
+	HoursGram::LocalGifts::LoadLocalGiftsForPeer(
+		_peer,
+		crl::guard(this, [=](
+				std::vector<HoursGram::LocalGifts::ResolvedLocalGift> resolved) {
+			_localEntries.clear();
+			_localEntries.reserve(resolved.size());
+			for (auto &item : resolved) {
+				auto saved = HoursGram::LocalGifts::MakeSavedLocalGift(
+					item.gift,
+					_peer);
+				auto desc = DescriptorForGift(_peer, saved);
+				_localEntries.push_back(Entry{
+					.gift = std::move(saved),
+					.descriptor = std::move(desc),
+					.local = true,
+					.localStorageId = std::move(item.storageId),
+				});
+			}
+			mergeLocalGifts();
+		}));
+}
+
+void InnerWidget::mergeLocalGifts() {
+	if (!_peer->isSelf() || _addingToCollectionId) {
+		return;
+	}
+	_all.list.erase(
+		ranges::remove_if(_all.list, [](const Entry &e) { return e.local; }),
+		end(_all.list));
+	const auto skipLocal = _all.filter
+		&& (_all.filter->skipUnique || _all.filter->skipSaved);
+	if (!skipLocal && !_localEntries.empty()) {
+		_all.list.insert(
+			begin(_all.list),
+			begin(_localEntries),
+			end(_localEntries));
+	}
+	if (_all.allLoaded) {
+		_all.total = int(_all.list.size());
+	} else {
+		_all.total = std::max(_all.total, int(_all.list.size()));
+	}
+	if (_entries.get() == &_all) {
+		refreshButtons();
+		refreshAbout();
 	}
 }
 
@@ -1221,6 +1297,35 @@ void InnerWidget::showMenuFor(not_null<GiftButton*> button, QPoint point) {
 		return;
 	}
 
+	if ((*_list)[index].local) {
+		const auto storageId = (*_list)[index].localStorageId;
+		const auto userId = _peer->session().userId().bare;
+		_menu = base::make_unique_q<Ui::PopupMenu>(this, st::popupMenuWithIcons);
+		const auto addAction = Ui::Menu::CreateAddActionCallback(_menu);
+		addAction(
+			HoursGram::Music::Tr("Open gift", "Открыть подарок"),
+			[=] {
+				if (index < int(_list->size())) {
+					showGift(index);
+				}
+			},
+			&st::menuIconGiftPremium);
+		if (!storageId.isEmpty()) {
+			addAction({
+				.text = HoursGram::Music::Tr(
+					"Remove local gift",
+					"Удалить локальный подарок"),
+				.handler = [=] {
+					AyuSettings::getInstance().removeLocalGift(userId, storageId);
+				},
+				.icon = &st::menuIconDeleteAttention,
+				.isAttention = true,
+			});
+		}
+		_menu->popup(point);
+		return;
+	}
+
 	auto entry = ::Settings::SavedStarGiftEntry(
 		_peer,
 		(*_list)[index].gift);
@@ -1300,6 +1405,13 @@ void InnerWidget::showGift(int index) {
 				!selected,
 				GiftSelectionMode::Check);
 		}
+		return;
+	}
+	if ((*_list)[index].local) {
+		HoursGram::LocalGifts::ShowLocalGiftBox(
+			_window->uiShow(),
+			_peer,
+			(*_list)[index].gift.info);
 		return;
 	}
 	::Settings::ShowSavedStarGiftBox(

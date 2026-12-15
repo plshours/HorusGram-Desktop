@@ -709,11 +709,21 @@ rpl::producer<int> SavedSublistCountValue(
 }
 
 rpl::producer<int> PeerGiftsCountValue(not_null<PeerData*> peer) {
-	return peer->session().changes().peerFlagsValue(
+	auto realCount = peer->session().changes().peerFlagsValue(
 		peer,
 		UpdateFlag::PeerGifts
 	) | rpl::map([=] {
 		return peer->peerGiftsCount();
+	});
+	if (!peer->isSelf()) {
+		return realCount;
+	}
+	return rpl::combine(
+		std::move(realCount),
+		AyuSettings::getInstance().localOwnedGiftsValue(
+			peer->session().userId().bare)
+	) | rpl::map([](int real, const QStringList &local) {
+		return real + int(local.size());
 	});
 }
 

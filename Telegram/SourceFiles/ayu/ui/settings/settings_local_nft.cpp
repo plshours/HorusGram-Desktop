@@ -13,6 +13,8 @@
 #include "ayu/ui/settings/settings_main.h"
 #include "boxes/star_gift_box.h"
 #include "data/data_user.h"
+#include "hoursgram/market/local_gifts.h"
+#include "hoursgram/music/music_common.h"
 #include "info/peer_gifts/info_peer_gifts_common.h"
 #include "main/main_session.h"
 #include "settings/settings_builder.h"
@@ -189,6 +191,26 @@ void BuildGifts(SectionBuilder &builder) {
 	auto *settings = &AyuSettings::getInstance();
 
 	builder.addSubsectionTitle(tr::hoursgram_LocalGiftMarket());
+	builder.addButton({
+		.id = u"hoursgram/addLocalGiftByLink"_q,
+		.title = rpl::single(HoursGram::Music::Tr(
+			"Add gift by link (t.me/nft/...)",
+			"Добавить подарок по ссылке (t.me/nft/...)")),
+		.st = &st::settingsButtonNoIcon,
+		.label = settings->localOwnedGiftsValue(userId) | rpl::map(
+			[](const QStringList &gifts) {
+				auto slugCount = 0;
+				for (const auto &g : gifts) {
+					if (g.startsWith(u"slug:"_q, Qt::CaseInsensitive)) {
+						++slugCount;
+					}
+				}
+				return slugCount > 0 ? QString::number(slugCount) : QString();
+			}),
+		.onClick = [=] {
+			HoursGram::LocalGifts::ShowAddGiftByLinkBox(controller, userId);
+		},
+	});
 	builder.addButton({
 		.id = u"hoursgram/browseTelegramGifts"_q,
 		.title = tr::hoursgram_BrowseTelegramGifts(),

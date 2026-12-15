@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/local_url_handlers.h"
 
 #include "core/deep_links/deep_links_router.h"
+#include "hoursgram/market/local_gifts.h"
 #include "api/api_confirm_phone.h"
 #include "api/api_chat_filters.h"
 #include "api/api_chat_invite.h"
@@ -2414,11 +2415,14 @@ void ResolveAndShowUniqueGift(
 		if (const auto gift = Api::FromTL(session, data.vgift())) {
 			Core::App().hideMediaView();
 
+			const auto displayGift = HoursGram::LocalGifts::HasLocalSlug(session, slug)
+				? HoursGram::LocalGifts::MakeOwnedCopy(*gift, session->user())
+				: *gift;
 			using namespace ::Settings;
 			show->show(Box(
 				GlobalStarGiftBox,
 				show,
-				*gift,
+				displayGift,
 				StarGiftResaleInfo(),
 				st,
 				nullptr));

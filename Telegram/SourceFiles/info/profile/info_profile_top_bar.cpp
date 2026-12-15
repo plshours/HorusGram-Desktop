@@ -53,6 +53,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "editor/photo_editor_common.h"
 #include "editor/photo_editor_layer_widget.h"
 #include "history/history.h"
+#include "hoursgram/market/local_gifts.h"
 #include "info/channel_statistics/boosts/giveaway/boost_badge.h"
 #include "info/channel_statistics/boosts/info_boosts_widget.h"
 #include "info/profile/info_profile_badge.h"
@@ -3774,93 +3775,26 @@ void TopBar::setupPinnedToTopGifts(
 			showGifts(std::move(gifts), std::vector<Data::StarGift>());
 			return;
 		}
-
-		const auto userId = _peer->session().userId().bare;
-		const auto stored = AyuSettings::getInstance().localOwnedGifts(userId);
-		const auto localGiftIds = [&] {
-			struct Selection {
-				uint64 giftId = 0;
-				int number = 0;
-			};
-			auto result = std::vector<Selection>();
-			for (const auto &value : stored) {
-				const auto parts = value.split(':');
-				if (parts.size() == 2 && parts[0] == u"telegram"_q) {
-					auto idOk = false;
-					const auto id = parts[1].toULongLong(&idOk);
-					if (idOk) {
-						result.push_back({ .giftId = id });
-					}
-				} else if (parts.size() == 3 && parts[0] == u"nft"_q) {
-					auto idOk = false;
-					auto numberOk = false;
-					const auto id = parts[1].toULongLong(&idOk);
-					const auto number = parts[2].toInt(&numberOk);
-					if (idOk && numberOk && number > 0) {
-						result.push_back({ .giftId = id, .number = number });
-					}
-				}
-			}
-			return result;
-		}();
-		if (localGiftIds.empty()) {
-			showGifts(std::move(gifts), std::vector<Data::StarGift>());
-			return;
-		}
-
-		const auto api = _giftsLoadingLifetime.make_state<
-			Api::PremiumGiftCodeOptions>(_peer);
-		api->requestStarGifts() | rpl::on_error_done(
-			[=](QString) {
-				showGifts(gifts, std::vector<Data::StarGift>());
-			},
-			[=] {
+		HoursGram::LocalGifts::LoadLocalGiftsForPeer(
+			_peer,
+			crl::guard(this, [=](
+					std::vector<HoursGram::LocalGifts::ResolvedLocalGift> resolved) {
 				auto local = std::vector<Data::StarGift>();
-				for (const auto &selection : localGiftIds) {
-					for (const auto &gift : api->starGifts()) {
-						if (gift.id == selection.giftId) {
-							if (selection.number > 0) {
-								auto model = Data::UniqueGiftModel{
-									.document = gift.document,
-								};
-								model.name = u"HoursGram"_q;
-								model.rarityValue = 1000;
-								auto pattern = Data::UniqueGiftPattern{
-									.document = gift.document,
-								};
-								pattern.name = u"HoursGram"_q;
-								pattern.rarityValue = 1000;
-								const auto unique = std::make_shared<
-									Data::UniqueGift>(Data::UniqueGift{
-									.id = CollectibleId(gift.id),
-									.initialGiftId = gift.id,
-									.slug = u"hoursgram-"_q
-										+ QString::number(gift.id)
-										+ '-'
-										+ QString::number(selection.number),
-									.title = u"HoursGram"_q,
-									.number = selection.number,
-									.model = std::move(model),
-									.pattern = std::move(pattern),
-									.backdrop = gift.background
-										? gift.background->backdrop()
-										: Data::UniqueGiftBackdrop(),
-								});
-								auto nft = gift;
-								nft.unique = unique;
-								local.push_back(std::move(nft));
-							} else {
-								local.push_back(gift);
-							}
-							break;
-						}
-					}
+				local.reserve(resolved.size());
+				for (auto &item : resolved) {
+					local.push_back(std::move(item.gift));
 				}
 				showGifts(gifts, std::move(local));
-			},
-			_giftsLoadingLifetime);
+			}));
 	});
 	_peer->session().recentSharedGifts().request(_peer, requestDone, true);
+	if (_peer->isSelf()) {
+		AyuSettings::getInstance().localOwnedGiftsValue(
+			_peer->session().userId().bare
+		) | rpl::skip(1) | rpl::on_next([=] {
+			_peer->session().recentSharedGifts().request(_peer, requestDone, true);
+		}, lifetime());
+	}
 }
 
 void TopBar::setupNewGifts(
@@ -3962,7 +3896,10 @@ void TopBar::setupNewGifts(
 				peer = _peer,
 				local = entryData.local] {
 			if (local) {
-				controller->showToast(tr::hoursgram_LocalOnlyNotice(tr::now));
+				HoursGram::LocalGifts::ShowLocalGiftBox(
+					controller->uiShow(),
+					peer,
+					giftData.info);
 			} else {
 				::Settings::ShowSavedStarGiftBox(controller, peer, giftData);
 			}
