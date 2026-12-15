@@ -4,6 +4,7 @@
 // but be respectful and credit the original author.
 #pragma once
 
+#include "base/object_ptr.h"
 #include "ui/effects/animations.h"
 #include "ui/rp_widget.h"
 

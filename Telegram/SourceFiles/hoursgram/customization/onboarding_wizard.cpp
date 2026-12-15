@@ -269,7 +269,7 @@ void OnboardingOverlay::buildStep(int step, int direction) {
 				rpl::single(Tr("Yes, let's set up", "Да, настроить")),
 				st::defaultActiveButton),
 			QMargins(24, 0, 24, 10));
-		startBtn->setTextTransform(Ui::RoundButton::TextTransform::NoTransform);
+		startBtn->setTextTransform(Ui::RoundButtonTextTransform::NoTransform);
 		startBtn->setClickedCallback([=] {
 			buildStep(1, 1);
 		});
@@ -280,7 +280,7 @@ void OnboardingOverlay::buildStep(int step, int direction) {
 				rpl::single(Tr("Skip to chats", "Пропустить")),
 				st::defaultLightButton),
 			QMargins(24, 0, 24, 24));
-		skipBtn->setTextTransform(Ui::RoundButton::TextTransform::NoTransform);
+		skipBtn->setTextTransform(Ui::RoundButtonTextTransform::NoTransform);
 		skipBtn->setClickedCallback([=] {
 			dismissAnimated();
 		});
@@ -329,7 +329,7 @@ void OnboardingOverlay::buildStep(int step, int direction) {
 				rpl::single(Tr("Customize profile frame & banner", "Настроить рамку и баннер профиля")),
 				st::defaultLightButton),
 			QMargins(24, 10, 24, 14));
-		profBtn->setTextTransform(Ui::RoundButton::TextTransform::NoTransform);
+		profBtn->setTextTransform(Ui::RoundButtonTextTransform::NoTransform);
 		profBtn->setClickedCallback([=] {
 			ShowProfileStyleBox(_controller);
 		});
@@ -340,7 +340,7 @@ void OnboardingOverlay::buildStep(int step, int direction) {
 				rpl::single(Tr("Next: Sidebar & Tabs", "Далее: Вкладки и панель")),
 				st::defaultActiveButton),
 			QMargins(24, 0, 24, 8));
-		nextBtn->setTextTransform(Ui::RoundButton::TextTransform::NoTransform);
+		nextBtn->setTextTransform(Ui::RoundButtonTextTransform::NoTransform);
 		nextBtn->setClickedCallback([=] {
 			buildStep(2, 1);
 		});
@@ -351,7 +351,7 @@ void OnboardingOverlay::buildStep(int step, int direction) {
 				rpl::single(Tr("Back", "Назад")),
 				st::defaultLightButton),
 			QMargins(24, 0, 24, 22));
-		backBtn->setTextTransform(Ui::RoundButton::TextTransform::NoTransform);
+		backBtn->setTextTransform(Ui::RoundButtonTextTransform::NoTransform);
 		backBtn->setClickedCallback([=] {
 			buildStep(0, -1);
 		});
@@ -414,7 +414,7 @@ void OnboardingOverlay::buildStep(int step, int direction) {
 				rpl::single(Tr("Next: Ghost & Privacy", "Далее: Призрак и антиудаление")),
 				st::defaultActiveButton),
 			QMargins(24, 12, 24, 8));
-		nextBtn->setTextTransform(Ui::RoundButton::TextTransform::NoTransform);
+		nextBtn->setTextTransform(Ui::RoundButtonTextTransform::NoTransform);
 		nextBtn->setClickedCallback([=] {
 			buildStep(3, 1);
 		});
@@ -425,7 +425,7 @@ void OnboardingOverlay::buildStep(int step, int direction) {
 				rpl::single(Tr("Back", "Назад")),
 				st::defaultLightButton),
 			QMargins(24, 0, 24, 22));
-		backBtn->setTextTransform(Ui::RoundButton::TextTransform::NoTransform);
+		backBtn->setTextTransform(Ui::RoundButtonTextTransform::NoTransform);
 		backBtn->setClickedCallback([=] {
 			buildStep(1, -1);
 		});
@@ -483,7 +483,7 @@ void OnboardingOverlay::buildStep(int step, int direction) {
 				rpl::single(Tr("Done — Open Chats", "Готово — перейти к чатам")),
 				st::defaultActiveButton),
 			QMargins(24, 14, 24, 8));
-		doneBtn->setTextTransform(Ui::RoundButton::TextTransform::NoTransform);
+		doneBtn->setTextTransform(Ui::RoundButtonTextTransform::NoTransform);
 		doneBtn->setClickedCallback([=] {
 			dismissAnimated();
 		});
@@ -494,7 +494,7 @@ void OnboardingOverlay::buildStep(int step, int direction) {
 				rpl::single(Tr("Back", "Назад")),
 				st::defaultLightButton),
 			QMargins(24, 0, 24, 22));
-		backBtn->setTextTransform(Ui::RoundButton::TextTransform::NoTransform);
+		backBtn->setTextTransform(Ui::RoundButtonTextTransform::NoTransform);
 		backBtn->setClickedCallback([=] {
 			buildStep(2, -1);
 		});

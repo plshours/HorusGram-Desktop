@@ -3507,9 +3507,9 @@ void FillTracks(
 				object_ptr<Ui::RoundButton>(
 					moreWrap,
 					rpl::single(Tr(
-						QString("Show more (%1)").arg(rem),
-						QString("Показать ещё (%1)").arg(rem))),
-					st::hoursgramMusicSecondary),
+						"Show more (%1)",
+						"Показать ещё (%1)").arg(rem)),
+					st::hoursgramMusicActionSecondary),
 				PageMargins());
 			moreBtn->setClickedCallback([=] {
 				delete moreWrap;
