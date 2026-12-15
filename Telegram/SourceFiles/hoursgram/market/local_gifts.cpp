@@ -176,13 +176,14 @@ Data::StarGift MakeOwnedCopy(
 Data::SavedStarGift MakeSavedLocalGift(
 		const Data::StarGift &gift,
 		not_null<PeerData*> ownerPeer) {
-	return Data::SavedStarGift{
+	auto saved = Data::SavedStarGift{
 		.info = MakeOwnedCopy(gift, ownerPeer),
-		.fromId = ownerPeer->id,
-		.mine = true,
-		.pinned = true,
-		.hidden = false,
 	};
+	saved.fromId = ownerPeer->id;
+	saved.mine = true;
+	saved.pinned = true;
+	saved.hidden = false;
+	return saved;
 }
 
 void ResolveSlug(
