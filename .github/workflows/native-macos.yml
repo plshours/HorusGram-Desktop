@@ -19,7 +19,7 @@ on:
 
 permissions:
   actions: write
-  contents: write
+  contents: read
 
 concurrency:
   group: macos-build-${{ github.ref }}
@@ -264,20 +264,11 @@ jobs:
           ls -lh "$DMG_NAME"
           echo "DMG_NAME=$DMG_NAME" >> "$GITHUB_ENV"
 
-      - name: Publish DMG to GitHub Release
-        if: success() && github.event_name != 'pull_request'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          TAG="macos-latest"
-          NOTES="HorusGram Desktop for macOS (${MAC_ARCH}, ${GITHUB_SHA::7}). Drag HorusGram.app to Applications; on first launch right-click -> Open (or run xattr -cr /Applications/HorusGram.app) if macOS Gatekeeper warns about an ad-hoc signature."
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$DMG_NAME" --clobber
-            gh release edit "$TAG" --target "$GITHUB_SHA" --title "HorusGram Desktop macOS (Latest)" --notes "$NOTES"
-          else
-            gh release create "$TAG" "$DMG_NAME" \
-              --prerelease \
-              --target "$GITHUB_SHA" \
-              --title "HorusGram Desktop macOS (Latest)" \
-              --notes "$NOTES"
-          fi
+      - name: Upload macOS build
+        if: success()
+        uses: actions/upload-artifact@v7
+        with:
+          name: HorusGram-macOS-${{ env.MAC_ARCH }}
+          path: ${{ env.DMG_NAME }}
+          retention-days: 7
+          if-no-files-found: error
