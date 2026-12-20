@@ -1,0 +1,283 @@
+name: HorusGram Desktop macOS Build
+
+on:
+  push:
+    branches:
+      - main
+      - update-7.4.7
+  workflow_dispatch:
+    inputs:
+      arch:
+        description: Target macOS architecture
+        type: choice
+        options:
+          - arm64
+          - x86_64
+          - universal
+        default: arm64
+        required: true
+
+permissions:
+  actions: write
+  contents: write
+
+concurrency:
+  group: macos-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build HorusGram macOS (${{ github.event.inputs.arch || 'arm64' }})
+    runs-on: macos-15
+    timeout-minutes: 360
+    env:
+      MAC_ARCH: ${{ github.event.inputs.arch || 'arm64' }}
+      TDESKTOP_MAC_TOOLCHAIN: system
+      MACOSX_DEPLOYMENT_TARGET: '11.0'
+
+    steps:
+      - name: Free up disk space
+        run: |
+          ACTIVE_XCODE=$(xcode-select -p | sed 's|/Contents/Developer||')
+          echo "Active Xcode: $ACTIVE_XCODE"
+          for app in /Applications/Xcode*.app; do
+            if [ -d "$app" ] && [ "$app" != "$ACTIVE_XCODE" ]; then
+              echo "Removing unused $app"
+              sudo rm -rf "$app" || true
+            fi
+          done
+          xcrun simctl delete all 2>/dev/null || true
+          xcrun simctl runtime delete all 2>/dev/null || true
+          sudo rm -rf \
+            /Users/runner/Library/Android \
+            /usr/local/lib/android \
+            /usr/local/share/dotnet \
+            /opt/homebrew/share/dotnet \
+            /Users/runner/.dotnet \
+            /Users/runner/.ghcup \
+            /Library/Developer/CoreSimulator/Volumes/* 2>/dev/null || true
+          df -h /
+
+      - name: Install build tools
+        run: |
+          brew update || true
+          brew install automake libtool cmake wget pkg-config gnu-tar ninja nasm meson
+          if ! command -v pwsh >/dev/null 2>&1; then
+            brew install --cask powershell
+          fi
+          xcodebuild -version
+          cmake --version
+          ninja --version
+
+      - name: Check out source and submodules
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Apply HorusGram rounded buttons
+        shell: pwsh
+        run: .github/scripts/patch_lib_ui.ps1
+
+      - name: Prepare dependency directories
+        run: |
+          DEPENDENCY_ROOT="$(cd "$GITHUB_WORKSPACE/.." && pwd)"
+          THIRD_PARTY_DIR="$DEPENDENCY_ROOT/ThirdParty"
+          LIBRARIES_DIR="$DEPENDENCY_ROOT/Libraries"
+          mkdir -p "$THIRD_PARTY_DIR" "$LIBRARIES_DIR"
+          echo "THIRD_PARTY_DIR=$THIRD_PARTY_DIR" >> "$GITHUB_ENV"
+          echo "LIBRARIES_DIR=$LIBRARIES_DIR" >> "$GITHUB_ENV"
+
+      - name: Restore third-party build tools
+        id: third-party-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.THIRD_PARTY_DIR }}
+          key: macos-15-hoursgram-third-party-v1-restore
+          restore-keys: |
+            macos-15-hoursgram-third-party-v1-
+
+      - name: Restore native libraries
+        id: native-libraries-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.LIBRARIES_DIR }}
+          key: macos-15-hoursgram-libraries-v1-restore
+          restore-keys: |
+            macos-15-hoursgram-libraries-v1-
+
+      - name: Prepare native dependencies
+        id: prepare-dependencies
+        run: |
+          chmod +x Telegram/build/prepare/mac.sh
+          ./Telegram/build/prepare/mac.sh
+          df -h /
+
+      - name: Trim native libraries for cache
+        if: steps.prepare-dependencies.outcome == 'success'
+        run: |
+          # Remove Qt source/build tree once installed into Libraries/local/Qt-*
+          for tree in "$LIBRARIES_DIR"/qt_*; do
+            if [ -d "$tree" ]; then
+              ver="${tree##*/qt_}"
+              if [ -d "$LIBRARIES_DIR/local/Qt-$ver" ] || [ -d "$LIBRARIES_DIR/Qt-$ver" ]; then
+                echo "Removing Qt source/build tree: $tree"
+                rm -rf "$tree"
+              fi
+            fi
+          done
+          find "$LIBRARIES_DIR" -name '.git' -type d -prune -exec rm -rf {} + 2>/dev/null || true
+          find "$LIBRARIES_DIR" -name '*.dSYM' -type d -prune -exec rm -rf {} + 2>/dev/null || true
+          du -sh "$LIBRARIES_DIR" "$THIRD_PARTY_DIR" || true
+          df -h /
+
+      - name: Fingerprint prepared dependency state
+        id: dependency-cache-key
+        if: always()
+        run: |
+          for pair in "third_party:$THIRD_PARTY_DIR/cache_keys" "libraries:$LIBRARIES_DIR/cache_keys"; do
+            name="${pair%%:*}"
+            dir="${pair#*:}"
+            if [ -d "$dir" ]; then
+              count=$(find "$dir" -type f | wc -l | tr -d ' ')
+            else
+              count=0
+            fi
+            if [ "$count" -gt 0 ]; then
+              hash=$(find "$dir" -type f | sort | while read -r f; do
+                printf '%s=%s\n' "${f#$dir/}" "$(cat "$f")"
+              done | shasum -a 256 | awk '{print $1}')
+            else
+              hash="empty"
+            fi
+            echo "${name}_hash=$hash" >> "$GITHUB_OUTPUT"
+            echo "${name}_count=$count" >> "$GITHUB_OUTPUT"
+          done
+
+      - name: Save third-party build tools
+        if: >-
+          always() &&
+          steps.dependency-cache-key.outcome == 'success' &&
+          steps.dependency-cache-key.outputs.third_party_count != '0' &&
+          steps.third-party-cache.outputs.cache-matched-key != format('macos-15-hoursgram-third-party-v1-{0}', steps.dependency-cache-key.outputs.third_party_hash)
+        uses: actions/cache/save@v6
+        continue-on-error: true
+        with:
+          path: ${{ env.THIRD_PARTY_DIR }}
+          key: macos-15-hoursgram-third-party-v1-${{ steps.dependency-cache-key.outputs.third_party_hash }}
+
+      - name: Save native libraries
+        if: >-
+          always() &&
+          steps.dependency-cache-key.outcome == 'success' &&
+          steps.dependency-cache-key.outputs.libraries_count != '0' &&
+          steps.native-libraries-cache.outputs.cache-matched-key != format('macos-15-hoursgram-libraries-v1-{0}', steps.dependency-cache-key.outputs.libraries_hash)
+        uses: actions/cache/save@v6
+        continue-on-error: true
+        with:
+          path: ${{ env.LIBRARIES_DIR }}
+          key: macos-15-hoursgram-libraries-v1-${{ steps.dependency-cache-key.outputs.libraries_hash }}
+
+      - name: Configure HorusGram for macOS
+        run: |
+          if [ "$MAC_ARCH" = "universal" ]; then
+            OSX_ARCHS="x86_64;arm64"
+            MAC_ARCH_FLAG=""
+          else
+            OSX_ARCHS="$MAC_ARCH"
+            MAC_ARCH_FLAG="-DDESKTOP_APP_MAC_ARCH=$MAC_ARCH"
+          fi
+          chmod +x Telegram/configure.sh
+          python3 Telegram/configure.py \
+            -GNinja \
+            -B "$PWD/out/Release" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET="$MACOSX_DEPLOYMENT_TARGET" \
+            -DCMAKE_OSX_ARCHITECTURES="$OSX_ARCHS" \
+            $MAC_ARCH_FLAG \
+            -DDESKTOP_APP_DISABLE_AUTOUPDATE=ON \
+            -DDESKTOP_APP_DISABLE_CRASH_REPORTS=ON \
+            -DTDESKTOP_API_ID=${{ secrets.TDESKTOP_API_ID || '2040' }} \
+            -DTDESKTOP_API_HASH=${{ secrets.TDESKTOP_API_HASH || 'b18441a1ff607e10a989891a5462e627' }}
+
+      - name: Build HorusGram
+        run: |
+          set -o pipefail
+          JOBS=$(sysctl -n hw.ncpu)
+          cmake --build out/Release --target Telegram --parallel "$JOBS" 2>&1 | tee "$RUNNER_TEMP/build.log"
+
+      - name: Report build errors
+        if: failure()
+        run: |
+          if [ -f "$RUNNER_TEMP/build.log" ]; then
+            grep -E 'error:|fatal error:|FAILED:|Undefined symbols' "$RUNNER_TEMP/build.log" | head -n 40 || tail -n 40 "$RUNNER_TEMP/build.log"
+          fi
+
+      - name: Bundle TgWsProxy for macOS (optional)
+        if: success()
+        continue-on-error: true
+        run: |
+          APP_BUNDLE="out/Release/HoursGram.app"
+          if [ ! -d "$APP_BUNDLE" ]; then
+            APP_BUNDLE=$(find out/Release -maxdepth 2 -name "*.app" | head -n 1)
+          fi
+          curl -fSL "https://github.com/Flowseal/tg-ws-proxy/releases/download/v1.11.4/TgWsProxy_macos_universal.dmg" -o "$RUNNER_TEMP/TgWsProxy.dmg"
+          MOUNT_DIR="$RUNNER_TEMP/tgwsproxy_mnt"
+          mkdir -p "$MOUNT_DIR"
+          hdiutil attach "$RUNNER_TEMP/TgWsProxy.dmg" -nobrowse -readonly -mountpoint "$MOUNT_DIR"
+          BIN=$(find "$MOUNT_DIR" -type f -perm +111 \( -name "TgWsProxy*" -o -name "tg-ws-proxy*" \) | head -n 1 || true)
+          if [ -n "$BIN" ]; then
+            cp "$BIN" "$APP_BUNDLE/Contents/MacOS/TgWsProxy_macos"
+            chmod +x "$APP_BUNDLE/Contents/MacOS/TgWsProxy_macos"
+            echo "Bundled TgWsProxy_macos from $BIN"
+          fi
+          hdiutil detach "$MOUNT_DIR" || true
+
+      - name: Sign and package DMG
+        if: success()
+        run: |
+          APP_BUNDLE="out/Release/HoursGram.app"
+          if [ ! -d "$APP_BUNDLE" ]; then
+            APP_BUNDLE=$(find out/Release -maxdepth 2 -name "*.app" | head -n 1)
+          fi
+          if [ -z "$APP_BUNDLE" ] || [ ! -d "$APP_BUNDLE" ]; then
+            echo "::error::No .app bundle found in out/Release"
+            ls -la out/Release
+            exit 1
+          fi
+
+          # Strip debug symbols if release binary is large, then ad-hoc sign
+          codesign --force --deep --sign - "$APP_BUNDLE"
+
+          STAGE="$RUNNER_TEMP/dmg_stage"
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE"
+          cp -R "$APP_BUNDLE" "$STAGE/HorusGram.app"
+          ln -s /Applications "$STAGE/Applications"
+
+          DMG_NAME="HorusGram-macOS-${MAC_ARCH}.dmg"
+          hdiutil create \
+            -volname "HorusGram" \
+            -srcfolder "$STAGE" \
+            -ov \
+            -format UDZO \
+            "$DMG_NAME"
+          ls -lh "$DMG_NAME"
+          echo "DMG_NAME=$DMG_NAME" >> "$GITHUB_ENV"
+
+      - name: Publish DMG to GitHub Release
+        if: success() && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="macos-latest"
+          NOTES="HorusGram Desktop for macOS (${MAC_ARCH}, ${GITHUB_SHA::7}). Drag HorusGram.app to Applications; on first launch right-click -> Open (or run xattr -cr /Applications/HorusGram.app) if macOS Gatekeeper warns about an ad-hoc signature."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$DMG_NAME" --clobber
+            gh release edit "$TAG" --target "$GITHUB_SHA" --title "HorusGram Desktop macOS (Latest)" --notes "$NOTES"
+          else
+            gh release create "$TAG" "$DMG_NAME" \
+              --prerelease \
+              --target "$GITHUB_SHA" \
+              --title "HorusGram Desktop macOS (Latest)" \
+              --notes "$NOTES"
+          fi

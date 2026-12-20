@@ -37,6 +37,8 @@ constexpr auto kSecretBytes = 16;
 
 #ifdef Q_OS_WIN
 const auto kExeName = u"TgWsProxy_windows.exe"_q;
+#elif defined(Q_OS_MAC)
+const auto kExeName = u"TgWsProxy_macos"_q;
 #else
 const auto kExeName = u"TgWsProxy_linux"_q;
 #endif
