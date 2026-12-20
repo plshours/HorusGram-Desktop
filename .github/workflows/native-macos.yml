@@ -109,7 +109,7 @@ jobs:
         id: prepare-dependencies
         run: |
           chmod +x Telegram/build/prepare/mac.sh
-          ./Telegram/build/prepare/mac.sh
+          ./Telegram/build/prepare/mac.sh silent
           df -h /
 
       - name: Trim native libraries for cache
