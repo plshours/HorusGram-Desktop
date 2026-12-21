@@ -234,6 +234,14 @@ void BuildAppearance(SectionBuilder &builder, AyuSectionBuilder &ayu) {
 		.getter = &AyuSettings::hidePremiumStatuses,
 		.setter = &AyuSettings::setHidePremiumStatuses,
 	});
+	ayu.addSettingToggle({
+		.id = u"hoursgram/profile3dGifts"_q,
+		.title = rpl::single(HoursGram::Music::Tr(
+			"3D orbiting gift bubbles in profiles",
+			"3D орбита подарков в профилях")),
+		.getter = &AyuSettings::profile3dGifts,
+		.setter = &AyuSettings::setProfile3dGifts,
+	});
 	builder.addButton({
 		.id = u"hoursgram/onboardingWizard"_q,
 		.title = rpl::single(HoursGram::Music::Tr(

@@ -414,6 +414,7 @@ public:
 	[[nodiscard]] bool showSideBarMusic() const { return _showSideBarMusic.current(); }
 	[[nodiscard]] bool showSideBarCode() const { return _showSideBarCode.current(); }
 	[[nodiscard]] bool onboardingDone() const { return _onboardingDone.current(); }
+	[[nodiscard]] bool profile3dGifts() const { return _profile3dGifts.current(); }
 
 	void setSaveDeletedMessages(bool val);
 	void setSaveMessagesHistory(bool val);
@@ -531,11 +532,13 @@ public:
 	void setShowSideBarMusic(bool val);
 	void setShowSideBarCode(bool val);
 	void setOnboardingDone(bool val);
+	void setProfile3dGifts(bool val);
 
 	[[nodiscard]] rpl::producer<bool> showSideBarSavedValue() const { return _showSideBarSaved.value(); }
 	[[nodiscard]] rpl::producer<bool> showSideBarMusicValue() const { return _showSideBarMusic.value(); }
 	[[nodiscard]] rpl::producer<bool> showSideBarCodeValue() const { return _showSideBarCode.value(); }
 	[[nodiscard]] rpl::producer<bool> onboardingDoneValue() const { return _onboardingDone.value(); }
+	[[nodiscard]] rpl::producer<bool> profile3dGiftsValue() const { return _profile3dGifts.value(); }
 
 	[[nodiscard]] rpl::producer<bool> useGlobalGhostModeValue() const { return _useGlobalGhostMode.value(); }
 	[[nodiscard]] rpl::producer<bool> useGlobalGhostModeChanges() const { return _useGlobalGhostMode.changes(); }
@@ -824,6 +827,7 @@ private:
 	rpl::variable<bool> _showSideBarMusic = true;
 	rpl::variable<bool> _showSideBarCode = true;
 	rpl::variable<bool> _onboardingDone = false;
+	rpl::variable<bool> _profile3dGifts = true;
 
 	rpl::variable<bool> _useGlobalGhostMode = true;
 	std::map<uint64, std::unique_ptr<GhostModeAccountSettings>> _ghostAccounts;

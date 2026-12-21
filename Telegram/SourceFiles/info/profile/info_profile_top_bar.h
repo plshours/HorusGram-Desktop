@@ -232,6 +232,14 @@ private:
 		QPainter &p,
 		const QRect &clip,
 		const QRect &userpicGeometry);
+	[[nodiscard]] bool use3dGiftsOrbit() const;
+	void syncGifts3dAnimation();
+	void stepGifts3dAnimation(crl::time now);
+	void paintPinnedToTopGifts3D(
+		QPainter &p,
+		const QRect &clip,
+		const QRect &userpicGeometry,
+		bool behindAvatar);
 	[[nodiscard]] QPointF calculateGiftPosition(
 		int position,
 		float64 progress,
@@ -406,6 +414,10 @@ private:
 		std::shared_ptr<Data::DocumentMedia> media;
 		QImage bg;
 		QImage lastFrame;
+		QColor tintCenter;
+		QColor tintEdge;
+		QString tooltipTitle;
+		float64 hoverAmount = 0.;
 		int position = 0;
 		base::unique_qptr<Ui::AbstractButton> button;
 	};
@@ -413,6 +425,9 @@ private:
 	std::vector<PinnedToTopGiftEntry> _pinnedToTopGifts;
 	std::unique_ptr<Ui::Animations::Simple> _giftsAppearing;
 	std::unique_ptr<Ui::Animations::Simple> _giftsHiding;
+	Ui::Animations::Basic _gifts3dOrbit;
+	crl::time _gifts3dLastTick = 0;
+	float64 _gifts3dTimeSeconds = 0.;
 	rpl::lifetime _giftsLoadingLifetime;
 
 	QBrush _storyOutlineBrush;

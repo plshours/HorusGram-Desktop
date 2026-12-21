@@ -1357,6 +1357,12 @@ void AyuSettings::setOnboardingDone(bool val) {
 	save();
 }
 
+void AyuSettings::setProfile3dGifts(bool val) {
+	if (_profile3dGifts.current() == val) return;
+	_profile3dGifts = val;
+	save();
+}
+
 void to_json(nlohmann::json &j, const AyuSettings &s) {
 	auto ghostAccounts = nlohmann::json::object();
 	for (const auto &[key, value] : s._ghostAccounts) {
@@ -1469,6 +1475,7 @@ void to_json(nlohmann::json &j, const AyuSettings &s) {
 		{"showSideBarMusic", s._showSideBarMusic.current()},
 		{"showSideBarCode", s._showSideBarCode.current()},
 		{"onboardingDone", s._onboardingDone.current()},
+		{"profile3dGifts", s._profile3dGifts.current()},
 		{"channelBottomButton", s._channelBottomButton.current()},
 		{"quickAdminShortcuts", s._quickAdminShortcuts.current()},
 		{"disableGreetingSticker", s._disableGreetingSticker.current()},
@@ -1659,6 +1666,7 @@ void from_json(const nlohmann::json &j, AyuSettings &s) {
 	s._showSideBarMusic = j.value("showSideBarMusic", defaults._showSideBarMusic.current());
 	s._showSideBarCode = j.value("showSideBarCode", defaults._showSideBarCode.current());
 	s._onboardingDone = j.value("onboardingDone", defaults._onboardingDone.current());
+	s._profile3dGifts = j.value("profile3dGifts", defaults._profile3dGifts.current());
 
 	if (j.contains("messageShotSettings") && j["messageShotSettings"].is_object()) {
 		j["messageShotSettings"].get_to(s._messageShotSettings);

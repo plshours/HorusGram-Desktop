@@ -1548,6 +1548,8 @@ PRIVATE
     hoursgram/customization/graphite_frame.h
     hoursgram/customization/onboarding_wizard.cpp
     hoursgram/customization/onboarding_wizard.h
+    hoursgram/customization/profile_gifts_3d.cpp
+    hoursgram/customization/profile_gifts_3d.h
     hoursgram/customization/profile_music_balance.cpp
     hoursgram/customization/profile_music_balance.h
     hoursgram/customization/profile_style.cpp

@@ -53,7 +53,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "editor/photo_editor_common.h"
 #include "editor/photo_editor_layer_widget.h"
 #include "history/history.h"
+#include "hoursgram/customization/profile_gifts_3d.h"
 #include "hoursgram/market/local_gifts.h"
+
+#include <algorithm>
+#include <cmath>
 #include "info/channel_statistics/boosts/giveaway/boost_badge.h"
 #include "info/channel_statistics/boosts/info_boosts_widget.h"
 #include "info/profile/info_profile_badge.h"
@@ -722,6 +726,19 @@ TopBar::TopBar(
 	) | rpl::take(1) | rpl::on_next([=] {
 		setupPinnedToTopGifts(controller);
 		setupBirthdayEffect();
+	}, lifetime());
+
+	_gifts3dOrbit.init([=] {
+		stepGifts3dAnimation(crl::now());
+	});
+	AyuSettings::getInstance().profile3dGiftsValue(
+	) | rpl::skip(1) | rpl::on_next([=] {
+		syncGifts3dAnimation();
+		updateGiftButtonsGeometry(_progress.current(), userpicGeometry());
+		update();
+	}, lifetime());
+	shownValue() | rpl::on_next([=] {
+		syncGifts3dAnimation();
 	}, lifetime());
 
 	if (_forumButton) {
@@ -2281,6 +2298,7 @@ void TopBar::updateLabelsPosition() {
 		}
 
 		updateGiftButtonsGeometry(progressCurrent, userpicRect);
+		syncGifts3dAnimation();
 	}
 
 	updateRightButtonsPosition();
@@ -3078,6 +3096,53 @@ void TopBar::updateGiftButtonsGeometry(
 	if (width() <= 0) {
 		return;
 	}
+	if (use3dGiftsOrbit()) {
+		const auto count = int(_pinnedToTopGifts.size());
+		for (auto i = 0; i < count; ++i) {
+			auto &gift = _pinnedToTopGifts[i];
+			if (!gift.button) {
+				continue;
+			}
+			const auto orb = HoursGram::Customization::ComputeGiftOrbLayout(
+				i,
+				count,
+				_gifts3dTimeSeconds,
+				progressCurrent,
+				userpicRect,
+				width(),
+				gift.hoverAmount);
+			const auto r = int(std::ceil(orb.bubbleRadius));
+			const auto buttonRect = QRect(
+				int(std::lround(orb.center.x())) - r,
+				int(std::lround(orb.center.y())) - r,
+				r * 2,
+				r * 2);
+			gift.button->setGeometry(buttonRect);
+			if (_userpicButton) {
+				if (orb.z < 0.) {
+					gift.button->stackUnder(_userpicButton.get());
+				} else {
+					gift.button->raise();
+				}
+			}
+		}
+		if (_back) {
+			_back->raise();
+		}
+		if (_close) {
+			_close->raise();
+		}
+		if (_tabMenuToggle) {
+			_tabMenuToggle->raise();
+		}
+		if (_tabSearchToggle) {
+			_tabSearchToggle->raise();
+		}
+		if (_tabGroupToggle) {
+			_tabGroupToggle->raise();
+		}
+		return;
+	}
 	const auto sz = st::infoProfileTopBarGiftSize;
 	const auto halfSz = sz / 2.;
 	for (const auto &gift : _pinnedToTopGifts) {
@@ -3272,7 +3337,10 @@ void TopBar::paintEvent(QPaintEvent *e) {
 		paintAnimatedPattern(p, clipBounds, geometry);
 	}
 
-	if (clipBounds.bottom() >= geometry.top()
+	const auto use3d = use3dGiftsOrbit();
+	if (use3d) {
+		paintPinnedToTopGifts3D(p, clipBounds, geometry, true);
+	} else if (clipBounds.bottom() >= geometry.top()
 		&& clipBounds.top() <= geometry.bottom()) {
 		paintPinnedToTopGifts(p, clipBounds, geometry);
 	}
@@ -3286,6 +3354,10 @@ void TopBar::paintEvent(QPaintEvent *e) {
 		paintUserpic(p, geometry);
 		paintStoryOutline(p, geometry);
 		HoursGram::Customization::PaintProfileFrame(p, geometry, hgStyle);
+	}
+
+	if (use3d) {
+		paintPinnedToTopGifts3D(p, clipBounds, geometry, false);
 	}
 
 	paintTabSubtitle(p);
@@ -3869,6 +3941,9 @@ void TopBar::setupNewGifts(
 		entry.media = document->createMediaView();
 		entry.media->checkStickerSmall();
 		if (const auto &unique = gift.info.unique) {
+			entry.tintCenter = unique->backdrop.centerColor;
+			entry.tintEdge = unique->backdrop.edgeColor;
+			entry.tooltipTitle = Data::UniqueGiftName(*unique);
 			if (unique->backdrop.centerColor.isValid()
 				&& unique->backdrop.edgeColor.isValid()) {
 				entry.bg = Ui::CreateTopBgGradient(
@@ -3877,6 +3952,9 @@ void TopBar::setupNewGifts(
 					anim::with_alpha(unique->backdrop.edgeColor, 0.0),
 					false);
 			}
+		}
+		if (entry.tooltipTitle.isEmpty() && entryData.local) {
+			entry.tooltipTitle = tr::hoursgram_LocalGiftMarket(tr::now);
 		}
 		entry.position = positions[i];
 		entry.button = base::make_unique_q<Ui::AbstractButton>(this);
@@ -3916,6 +3994,7 @@ void TopBar::setupNewGifts(
 		_pinnedToTopGifts.push_back(std::move(entry));
 	}
 	updateGiftButtonsGeometry(_progress.current(), userpicGeometry());
+	syncGifts3dAnimation();
 
 	using namespace ChatHelpers;
 
@@ -4120,6 +4199,198 @@ void TopBar::paintPinnedToTopGifts(
 				}
 				p.drawImage(resultPos, frameToRender);
 			}
+		}
+	}
+	p.setOpacity(1.);
+}
+
+bool TopBar::use3dGiftsOrbit() const {
+	return (_source != Source::Preview)
+		&& !_pinnedToTopGifts.empty()
+		&& AyuSettings::getInstance().profile3dGifts();
+}
+
+void TopBar::syncGifts3dAnimation() {
+	const auto shouldRun = use3dGiftsOrbit()
+		&& isVisible()
+		&& (_progress.current() > 0.02);
+	if (shouldRun) {
+		if (!_gifts3dOrbit.animating()) {
+			_gifts3dLastTick = crl::now();
+			_gifts3dOrbit.start();
+		}
+	} else if (_gifts3dOrbit.animating()) {
+		_gifts3dOrbit.stop();
+		_gifts3dLastTick = 0;
+	}
+}
+
+void TopBar::stepGifts3dAnimation(crl::time now) {
+	if (!use3dGiftsOrbit() || !isVisible() || _progress.current() <= 0.02) {
+		_gifts3dOrbit.stop();
+		_gifts3dLastTick = 0;
+		return;
+	}
+	const auto prev = _gifts3dLastTick ? _gifts3dLastTick : now;
+	_gifts3dLastTick = now;
+	const auto dt = std::clamp((now - prev) / 1000., 0., 0.05);
+
+	auto anyHovered = false;
+	for (auto &gift : _pinnedToTopGifts) {
+		const auto over = gift.button && gift.button->isOver();
+		if (over) {
+			anyHovered = true;
+		}
+		const auto target = over ? 1. : 0.;
+		const auto step = dt * 8.5;
+		if (gift.hoverAmount < target) {
+			gift.hoverAmount = std::min(target, gift.hoverAmount + step);
+		} else if (gift.hoverAmount > target) {
+			gift.hoverAmount = std::max(target, gift.hoverAmount - step);
+		}
+	}
+
+	const auto speed = anyHovered ? 0.25 : 1.0;
+	_gifts3dTimeSeconds += dt * speed;
+
+	updateGiftButtonsGeometry(_progress.current(), userpicGeometry());
+	update();
+}
+
+void TopBar::paintPinnedToTopGifts3D(
+		QPainter &p,
+		const QRect &clip,
+		const QRect &userpicRect,
+		bool behindAvatar) {
+	if (_pinnedToTopGifts.empty() || _source == Source::Preview) {
+		return;
+	}
+
+	const auto progress = _giftsHiding
+		? _progress.current() * _giftsHiding->value(1.)
+		: (_giftsAppearing
+			? _progress.current() * _giftsAppearing->value(0.)
+			: _progress.current());
+	if (progress <= 0.01) {
+		return;
+	}
+
+	const auto count = int(_pinnedToTopGifts.size());
+	struct OrderedOrb {
+		HoursGram::Customization::GiftOrbLayout layout;
+		int index = 0;
+	};
+	std::vector<OrderedOrb> ordered;
+	ordered.reserve(count);
+
+	for (auto i = 0; i < count; ++i) {
+		const auto orb = HoursGram::Customization::ComputeGiftOrbLayout(
+			i,
+			count,
+			_gifts3dTimeSeconds,
+			progress,
+			userpicRect,
+			width(),
+			_pinnedToTopGifts[i].hoverAmount);
+		if (behindAvatar ? (orb.z < 0.) : (orb.z >= 0.)) {
+			ordered.push_back({ orb, i });
+		}
+	}
+
+	std::sort(
+		ordered.begin(),
+		ordered.end(),
+		[](const OrderedOrb &a, const OrderedOrb &b) {
+			return a.layout.z < b.layout.z;
+		});
+
+	auto hoveredIdx = -1;
+	auto hoveredOrb = HoursGram::Customization::GiftOrbLayout();
+	auto hoveredMax = 0.05;
+
+	for (const auto &item : ordered) {
+		auto &gift = _pinnedToTopGifts[item.index];
+		if (!gift.animation
+			&& (_lottieSingleLoop ? gift.lastFrame.isNull() : true)) {
+			continue;
+		}
+
+		auto frameToRender = QImage();
+		if (_lottieSingleLoop && !gift.lastFrame.isNull()) {
+			frameToRender = gift.lastFrame;
+		} else if (gift.animation && gift.animation->ready()) {
+			frameToRender = gift.animation->frame();
+			frameToRender.setDevicePixelRatio(style::DevicePixelRatio());
+			if (_lottiePlayer) {
+				_lottiePlayer->markFrameShown();
+			}
+			if (_lottieSingleLoop && gift.animation->framesCount() > 0) {
+				const auto currentFrame = gift.animation->frameIndex();
+				const auto totalFrames = gift.animation->framesCount();
+				if (currentFrame >= totalFrames - 1) {
+					gift.lastFrame = frameToRender;
+					gift.animation = nullptr;
+
+					auto allDone = true;
+					for (const auto &entry : _pinnedToTopGifts) {
+						if (entry.animation) {
+							allDone = false;
+							break;
+						}
+					}
+					if (allDone) {
+						_lottiePlayer = nullptr;
+					}
+				}
+			}
+		}
+
+		const auto r = item.layout.bubbleRadius * 1.25;
+		const auto bounds = QRectF(
+			item.layout.center.x() - r,
+			item.layout.center.y() - r,
+			r * 2.,
+			r * 2.);
+		if (bounds.intersects(QRectF(clip))) {
+			HoursGram::Customization::PaintGiftBubble3D(
+				p,
+				item.layout,
+				frameToRender,
+				gift.tintCenter,
+				gift.tintEdge,
+				gift.hoverAmount);
+		}
+		if (gift.hoverAmount > hoveredMax && !gift.tooltipTitle.isEmpty()) {
+			hoveredMax = gift.hoverAmount;
+			hoveredIdx = item.index;
+			hoveredOrb = item.layout;
+		}
+	}
+
+	// Render tooltip on the front pass (including if a back orb is hovered).
+	if (!behindAvatar) {
+		for (auto i = 0; i < count; ++i) {
+			const auto &gift = _pinnedToTopGifts[i];
+			if (gift.hoverAmount > hoveredMax && !gift.tooltipTitle.isEmpty()) {
+				hoveredMax = gift.hoverAmount;
+				hoveredIdx = i;
+				hoveredOrb = HoursGram::Customization::ComputeGiftOrbLayout(
+					i,
+					count,
+					_gifts3dTimeSeconds,
+					progress,
+					userpicRect,
+					width(),
+					gift.hoverAmount);
+			}
+		}
+		if (hoveredIdx >= 0) {
+			HoursGram::Customization::PaintGiftTooltip3D(
+				p,
+				hoveredOrb,
+				_pinnedToTopGifts[hoveredIdx].tooltipTitle,
+				rect(),
+				_pinnedToTopGifts[hoveredIdx].hoverAmount);
 		}
 	}
 	p.setOpacity(1.);
