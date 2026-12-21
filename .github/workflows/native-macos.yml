@@ -265,10 +265,20 @@ jobs:
           echo "DMG_NAME=$DMG_NAME" >> "$GITHUB_ENV"
 
       - name: Upload macOS build
+        id: upload-dmg
         if: success()
+        continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
           name: HorusGram-macOS-${{ env.MAC_ARCH }}
           path: ${{ env.DMG_NAME }}
           retention-days: 7
           if-no-files-found: error
+
+      - name: Fallback temporary DMG link (when Actions storage quota is hit)
+        if: success() && steps.upload-dmg.outcome != 'success'
+        run: |
+          URL=$(curl -fsSL -F "reqtype=fileupload" -F "time=72h" -F "fileToUpload=@${DMG_NAME}" https://litterbox.catbox.moe/resources/internals/api.php)
+          echo "DMG download URL (valid 72h): $URL"
+          echo "### HorusGram macOS DMG (72h direct link)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Download DMG:** $URL" >> "$GITHUB_STEP_SUMMARY"
