@@ -38,7 +38,9 @@ struct GiftOrbLayout {
 	float64 progress,
 	const QRect &userpicRect,
 	int topBarWidth,
-	float64 hoverAmount);
+	float64 hoverAmount,
+	const QPointF &dragOffset = QPointF(),
+	float64 grabStrength = 0.);
 
 void PaintGiftBubble3D(
 	QPainter &p,

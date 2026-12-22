@@ -129,12 +129,15 @@ GiftOrbLayout ComputeGiftOrbLayout(
 		float64 progress,
 		const QRect &userpicRect,
 		int topBarWidth,
-		float64 hoverAmount) {
+		float64 hoverAmount,
+		const QPointF &dragOffset,
+		float64 grabStrength) {
 	auto out = GiftOrbLayout();
 	out.index = index;
 
 	const auto clampedProgress = std::clamp(progress, 0., 1.);
 	const auto hover = std::clamp(hoverAmount, 0., 1.);
+	const auto grab = std::clamp(grabStrength, 0., 1.);
 	const auto clampedPitch = std::clamp(pitch, -0.75, 0.75);
 
 	const auto acx = userpicRect.x() + userpicRect.width() * 0.5;
@@ -165,28 +168,30 @@ GiftOrbLayout ComputeGiftOrbLayout(
 	const auto cosP = std::cos(clampedPitch);
 	const auto sinP = std::sin(clampedPitch);
 	const auto yOffset = rawY * cosP + (rawZ * ah * 0.34) * sinP;
-	const auto z = std::clamp(rawZ * cosP - (rawY / std::max(1., ah * 0.45)) * sinP, -1., 1.);
+	const auto orbitZ = std::clamp(rawZ * cosP - (rawY / std::max(1., ah * 0.45)) * sinP, -1., 1.);
+	// When grabbed by the user, smoothly pull the individual bubble to the front.
+	const auto z = orbitZ * (1.0 - grab) + 1.0 * grab;
 
 	const auto depth = (z + 1.0) * 0.5;
 	const auto perspScale = 0.68 + 0.40 * depth;
-	const auto hoverBoost = 1.0 + 0.11 * hover;
+	const auto hoverBoost = 1.0 + 0.11 * hover + 0.10 * grab;
 	const auto scale = perspScale * hoverBoost;
 
 	const auto collapseEase = 1.0 - std::pow(1.0 - clampedProgress, 2.0);
 	const auto baseRadius = std::max(14.5, aw * 0.174);
 	out.bubbleRadius = baseRadius * scale * (0.40 + 0.60 * clampedProgress);
 
-	// Keep bubbles above the profile name below the avatar.
+	// Keep orbital base above the profile name below the avatar.
 	const auto maxCenterY = userpicRect.bottom() - out.bubbleRadius * 0.25;
 	const auto minCenterY = std::max(out.bubbleRadius + 4., float64(userpicRect.top()) - ah * 0.18);
-	const auto targetY = std::clamp(
+	const auto baseY = std::clamp(
 		acy + yOffset * clampedProgress,
 		minCenterY,
 		std::max(minCenterY, maxCenterY));
 
 	out.center = QPointF(
-		acx + xOffset * collapseEase,
-		targetY);
+		acx + xOffset * collapseEase + dragOffset.x() * clampedProgress,
+		baseY + dragOffset.y() * clampedProgress);
 	out.z = z;
 	out.scale = scale;
 	out.opacity = (0.66 + 0.34 * depth) * clampedProgress;

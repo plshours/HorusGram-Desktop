@@ -239,7 +239,7 @@ private:
 	void syncGifts3dAnimation();
 	void stepGifts3dAnimation(crl::time now);
 	void updateGifts3dTooltip();
-	void startGifts3dDrag(const QPointF &globalPos);
+	void startGifts3dDrag(const QPointF &globalPos, int giftIndex = -1);
 	void moveGifts3dDrag(const QPointF &globalPos);
 	void endGifts3dDrag();
 	void paintPinnedToTopGifts3D(
@@ -425,6 +425,9 @@ private:
 		QColor tintEdge;
 		QString tooltipTitle;
 		float64 hoverAmount = 0.;
+		QPointF dragOffset;
+		QPointF dragVelocity;
+		float64 grabStrength = 0.;
 		int position = 0;
 		base::unique_qptr<Ui::AbstractButton> button;
 	};
@@ -439,6 +442,7 @@ private:
 	float64 _gifts3dVelocity = 0.;
 	float64 _gifts3dWobbleTime = 0.;
 	bool _gifts3dDragging = false;
+	int _gifts3dDraggedGiftIndex = -1;
 	bool _gifts3dDragMoved = false;
 	bool _gifts3dSuppressNextClick = false;
 	QPointF _gifts3dDragStartGlobal;

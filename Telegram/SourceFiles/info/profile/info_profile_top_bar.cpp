@@ -3128,7 +3128,9 @@ void TopBar::updateGiftButtonsGeometry(
 				progressCurrent,
 				userpicRect,
 				width(),
-				gift.hoverAmount);
+				gift.hoverAmount,
+				gift.dragOffset,
+				gift.grabStrength);
 			const auto r = int(std::ceil(orb.bubbleRadius));
 			const auto buttonRect = QRect(
 				int(std::lround(orb.center.x())) - r,
@@ -3136,7 +3138,8 @@ void TopBar::updateGiftButtonsGeometry(
 				r * 2,
 				r * 2);
 			gift.button->setGeometry(buttonRect);
-			gift.button->setCursor(_gifts3dDragging
+			gift.button->setCursor((_gifts3dDragging
+				&& (_gifts3dDraggedGiftIndex == i || _gifts3dDraggedGiftIndex < 0))
 				? Qt::ClosedHandCursor
 				: Qt::OpenHandCursor);
 			if (_userpicButton) {
@@ -4001,7 +4004,7 @@ void TopBar::setupNewGifts(
 		entry.button->show();
 
 		entry.button->events(
-		) | rpl::on_next([=](not_null<QEvent*> e) {
+		) | rpl::on_next([=, giftIdx = i](not_null<QEvent*> e) {
 			if (!use3dGiftsOrbit()) {
 				return;
 			}
@@ -4009,7 +4012,7 @@ void TopBar::setupNewGifts(
 			if (type == QEvent::MouseButtonPress) {
 				const auto me = static_cast<QMouseEvent*>(e.get());
 				if (me->button() == Qt::LeftButton) {
-					startGifts3dDrag(me->globalPosition());
+					startGifts3dDrag(me->globalPosition(), giftIdx);
 				}
 			} else if (type == QEvent::MouseMove) {
 				if (_gifts3dDragging) {
@@ -4285,14 +4288,22 @@ void TopBar::mouseReleaseEvent(QMouseEvent *e) {
 	Ui::RpWidget::mouseReleaseEvent(e);
 }
 
-void TopBar::startGifts3dDrag(const QPointF &globalPos) {
+void TopBar::startGifts3dDrag(const QPointF &globalPos, int giftIndex) {
 	_gifts3dDragging = true;
+	_gifts3dDraggedGiftIndex = (giftIndex >= 0
+		&& giftIndex < int(_pinnedToTopGifts.size()))
+		? giftIndex
+		: -1;
 	_gifts3dDragMoved = false;
 	_gifts3dSuppressNextClick = false;
 	_gifts3dDragStartGlobal = globalPos;
 	_gifts3dDragLastGlobal = globalPos;
 	_gifts3dDragLastTime = crl::now();
-	_gifts3dVelocity = 0.;
+	if (_gifts3dDraggedGiftIndex >= 0) {
+		_pinnedToTopGifts[_gifts3dDraggedGiftIndex].dragVelocity = QPointF();
+	} else {
+		_gifts3dVelocity = 0.;
+	}
 	setCursor(Qt::ClosedHandCursor);
 	if (_gifts3dTooltip) {
 		_gifts3dTooltip->hide();
@@ -4315,15 +4326,57 @@ void TopBar::moveGifts3dDrag(const QPointF &globalPos) {
 		_gifts3dDragMoved = true;
 	}
 
-	const auto dAngle = delta.x() * 0.0125;
-	_gifts3dOrbitAngle += dAngle;
-	_gifts3dPitch = std::clamp(
-		_gifts3dPitch + delta.y() * 0.0085,
-		-0.75,
-		0.75);
+	if (_gifts3dDraggedGiftIndex >= 0
+		&& _gifts3dDraggedGiftIndex < int(_pinnedToTopGifts.size())) {
+		auto &gift = _pinnedToTopGifts[_gifts3dDraggedGiftIndex];
+		gift.dragOffset += delta;
 
-	const auto instVel = std::clamp(dAngle / dt, -9.5, 9.5);
-	_gifts3dVelocity = _gifts3dVelocity * 0.45 + instVel * 0.55;
+		// Keep dragged bubble inside the TopBar header area.
+		const auto userpicRect = userpicGeometry();
+		const auto baseOrb = HoursGram::Customization::ComputeGiftOrbLayout(
+			_gifts3dDraggedGiftIndex,
+			int(_pinnedToTopGifts.size()),
+			_gifts3dOrbitAngle,
+			_gifts3dPitch,
+			_gifts3dWobbleTime,
+			_progress.current(),
+			userpicRect,
+			width(),
+			gift.hoverAmount,
+			QPointF(),
+			gift.grabStrength);
+		const auto r = baseOrb.bubbleRadius;
+		const auto maxY = _title
+			? float64(_title->y() - r * 0.4)
+			: float64(height() - r);
+		const auto targetX = std::clamp(
+			baseOrb.center.x() + gift.dragOffset.x(),
+			r + 4.,
+			std::max(r + 4., float64(width()) - r - 4.));
+		const auto targetY = std::clamp(
+			baseOrb.center.y() + gift.dragOffset.y(),
+			r + 4.,
+			std::max(r + 4., maxY));
+		gift.dragOffset = QPointF(
+			targetX - baseOrb.center.x(),
+			targetY - baseOrb.center.y());
+
+		const auto vx = std::clamp(delta.x() / dt, -1400., 1400.);
+		const auto vy = std::clamp(delta.y() / dt, -1400., 1400.);
+		gift.dragVelocity = QPointF(
+			gift.dragVelocity.x() * 0.4 + vx * 0.6,
+			gift.dragVelocity.y() * 0.4 + vy * 0.6);
+	} else {
+		const auto dAngle = delta.x() * 0.0125;
+		_gifts3dOrbitAngle += dAngle;
+		_gifts3dPitch = std::clamp(
+			_gifts3dPitch + delta.y() * 0.0085,
+			-0.75,
+			0.75);
+
+		const auto instVel = std::clamp(dAngle / dt, -9.5, 9.5);
+		_gifts3dVelocity = _gifts3dVelocity * 0.45 + instVel * 0.55;
+	}
 
 	updateGiftButtonsGeometry(_progress.current(), userpicGeometry());
 	update();
@@ -4334,6 +4387,7 @@ void TopBar::endGifts3dDrag() {
 		return;
 	}
 	_gifts3dDragging = false;
+	_gifts3dDraggedGiftIndex = -1;
 	_gifts3dSuppressNextClick = _gifts3dDragMoved;
 	unsetCursor();
 	updateGiftButtonsGeometry(_progress.current(), userpicGeometry());
@@ -4405,7 +4459,9 @@ void TopBar::updateGifts3dTooltip() {
 				progress,
 				userpicRect,
 				width(),
-				gift.hoverAmount);
+				gift.hoverAmount,
+				gift.dragOffset,
+				gift.grabStrength);
 		}
 	}
 
@@ -4448,8 +4504,14 @@ void TopBar::stepGifts3dAnimation(crl::time now) {
 	_gifts3dLastTick = now;
 	const auto dt = std::clamp((now - prev) / 1000., 0., 0.05);
 
+	const auto count = int(_pinnedToTopGifts.size());
+	const auto userpicRect = userpicGeometry();
+	const auto progressCurrent = _progress.current();
+
 	auto anyHovered = false;
-	for (auto &gift : _pinnedToTopGifts) {
+	for (auto i = 0; i < count; ++i) {
+		auto &gift = _pinnedToTopGifts[i];
+		const auto isHeld = _gifts3dDragging && (_gifts3dDraggedGiftIndex == i);
 		const auto over = !_gifts3dDragging
 			&& gift.button
 			&& gift.button->isOver();
@@ -4463,10 +4525,78 @@ void TopBar::stepGifts3dAnimation(crl::time now) {
 		} else if (gift.hoverAmount > target) {
 			gift.hoverAmount = std::max(target, gift.hoverAmount - step);
 		}
+
+		if (isHeld) {
+			gift.grabStrength = std::min(1., gift.grabStrength + dt * 12.);
+		} else {
+			gift.grabStrength = std::max(0., gift.grabStrength - dt * 4.5);
+			const auto hasOffset = (std::abs(gift.dragOffset.x()) > 0.2
+				|| std::abs(gift.dragOffset.y()) > 0.2);
+			const auto hasVel = (std::abs(gift.dragVelocity.x()) > 1.0
+				|| std::abs(gift.dragVelocity.y()) > 1.0);
+			if (hasOffset || hasVel) {
+				// Elastic damped spring pulls thrown bubble back into its 3D orbit.
+				constexpr auto kSpring = 14.0;
+				constexpr auto kDamping = 4.6;
+				const auto ax = -kSpring * gift.dragOffset.x()
+					- kDamping * gift.dragVelocity.x();
+				const auto ay = -kSpring * gift.dragOffset.y()
+					- kDamping * gift.dragVelocity.y();
+				gift.dragVelocity += QPointF(ax * dt, ay * dt);
+				gift.dragOffset += gift.dragVelocity * dt;
+
+				// Soft wall bounce inside the profile header.
+				const auto baseOrb = HoursGram::Customization::ComputeGiftOrbLayout(
+					i,
+					count,
+					_gifts3dOrbitAngle,
+					_gifts3dPitch,
+					_gifts3dWobbleTime,
+					progressCurrent,
+					userpicRect,
+					width(),
+					gift.hoverAmount,
+					QPointF(),
+					gift.grabStrength);
+				const auto r = baseOrb.bubbleRadius;
+				const auto minX = r + 4.;
+				const auto maxX = std::max(minX, float64(width()) - r - 4.);
+				const auto minY = r + 4.;
+				const auto maxY = std::max(
+					minY,
+					_title
+						? float64(_title->y() - r * 0.4)
+						: float64(height() - r));
+				auto px = baseOrb.center.x() + gift.dragOffset.x();
+				auto py = baseOrb.center.y() + gift.dragOffset.y();
+				if (px < minX) {
+					px = minX;
+					gift.dragVelocity.setX(std::abs(gift.dragVelocity.x()) * 0.55);
+				} else if (px > maxX) {
+					px = maxX;
+					gift.dragVelocity.setX(-std::abs(gift.dragVelocity.x()) * 0.55);
+				}
+				if (py < minY) {
+					py = minY;
+					gift.dragVelocity.setY(std::abs(gift.dragVelocity.y()) * 0.55);
+				} else if (py > maxY) {
+					py = maxY;
+					gift.dragVelocity.setY(-std::abs(gift.dragVelocity.y()) * 0.55);
+				}
+				gift.dragOffset = QPointF(
+					px - baseOrb.center.x(),
+					py - baseOrb.center.y());
+			} else {
+				gift.dragOffset = QPointF();
+				gift.dragVelocity = QPointF();
+			}
+		}
 	}
 
 	_gifts3dWobbleTime += dt;
-	if (!_gifts3dDragging) {
+	const auto draggingWholeOrbit = _gifts3dDragging
+		&& (_gifts3dDraggedGiftIndex < 0);
+	if (!draggingWholeOrbit) {
 		_gifts3dOrbitAngle += _gifts3dVelocity * dt;
 		_gifts3dVelocity *= std::exp(-3.2 * dt);
 		if (std::abs(_gifts3dVelocity) < 0.01) {
@@ -4481,7 +4611,7 @@ void TopBar::stepGifts3dAnimation(crl::time now) {
 		}
 	}
 
-	updateGiftButtonsGeometry(_progress.current(), userpicGeometry());
+	updateGiftButtonsGeometry(progressCurrent, userpicRect);
 	updateGifts3dTooltip();
 	update();
 }
@@ -4513,6 +4643,7 @@ void TopBar::paintPinnedToTopGifts3D(
 	ordered.reserve(count);
 
 	for (auto i = 0; i < count; ++i) {
+		const auto &gift = _pinnedToTopGifts[i];
 		const auto orb = HoursGram::Customization::ComputeGiftOrbLayout(
 			i,
 			count,
@@ -4522,7 +4653,9 @@ void TopBar::paintPinnedToTopGifts3D(
 			progress,
 			userpicRect,
 			width(),
-			_pinnedToTopGifts[i].hoverAmount);
+			gift.hoverAmount,
+			gift.dragOffset,
+			gift.grabStrength);
 		if (behindAvatar ? (orb.z < 0.) : (orb.z >= 0.)) {
 			ordered.push_back({ orb, i });
 		}
