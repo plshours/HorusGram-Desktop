@@ -56,6 +56,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "hoursgram/customization/profile_gifts_3d.h"
 #include "hoursgram/market/local_gifts.h"
 
+#include <QtGui/QGuiApplication>
 #include <QtGui/QMouseEvent>
 
 #include <algorithm>
@@ -3366,6 +3367,10 @@ void TopBar::paintEvent(QPaintEvent *e) {
 
 	const auto use3d = use3dGiftsOrbit();
 	if (use3d) {
+		if (!_gifts3dOrbit.animating() && _progress.current() > 0.02) {
+			_gifts3dLastTick = crl::now();
+			_gifts3dOrbit.start();
+		}
 		paintPinnedToTopGifts3D(p, clipBounds, geometry, true);
 	} else if (clipBounds.bottom() >= geometry.top()
 		&& clipBounds.top() <= geometry.bottom()) {
@@ -4031,8 +4036,15 @@ void TopBar::setupNewGifts(
 				giftData = gift,
 				peer = _peer,
 				local = entryData.local] {
-			if (_gifts3dSuppressNextClick) {
-				_gifts3dSuppressNextClick = false;
+			const auto suppress = _gifts3dSuppressNextClick;
+			_gifts3dSuppressNextClick = false;
+			_gifts3dDragging = false;
+			_gifts3dDraggedGiftIndex = -1;
+			unsetCursor();
+			if (_gifts3dTooltip) {
+				_gifts3dTooltip->hide();
+			}
+			if (suppress) {
 				return;
 			}
 			if (local) {
@@ -4495,10 +4507,16 @@ void TopBar::stepGifts3dAnimation(crl::time now) {
 	if (!use3dGiftsOrbit() || !isVisible() || _progress.current() <= 0.02) {
 		_gifts3dOrbit.stop();
 		_gifts3dLastTick = 0;
+		_gifts3dDragging = false;
+		_gifts3dDraggedGiftIndex = -1;
 		if (_gifts3dTooltip) {
 			_gifts3dTooltip->hide();
 		}
 		return;
+	}
+	if (_gifts3dDragging
+		&& !(QGuiApplication::mouseButtons() & Qt::LeftButton)) {
+		endGifts3dDrag();
 	}
 	const auto prev = _gifts3dLastTick ? _gifts3dLastTick : now;
 	_gifts3dLastTick = now;

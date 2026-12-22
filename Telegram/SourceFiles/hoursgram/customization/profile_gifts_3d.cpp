@@ -149,41 +149,40 @@ GiftOrbLayout ComputeGiftOrbLayout(
 	const auto baseAngle = (kTwoPi * index) / safeCount;
 	const auto angle = baseAngle + orbitAngle;
 
-	const auto maxRx = std::max(aw * 0.85, topBarWidth * 0.42 - aw * 0.22);
-	const auto rx = std::min(aw * 1.18, maxRx);
-	const auto ry = ah * 0.26;
+	const auto maxRx = std::max(aw * 0.88, topBarWidth * 0.42 - aw * 0.24);
+	const auto rx = std::min(aw * 1.22, maxRx);
+	const auto ry = ah * 0.33;
 
-	// Per-gift gentle inclination so orbs form a lively 3D ring around the avatar
-	// without drooping down onto the profile title or status text.
-	const auto inclination = 0.16 * std::sin(float64(index) * 2.13 + 0.55);
-	const auto bob = ah * 0.036 * std::sin(wobbleTime * 1.35 + index * 1.65);
+	// Per-gift gentle inclination so orbs form a lively 3D ring around the avatar.
+	const auto inclination = 0.21 * std::sin(float64(index) * 2.13 + 0.55);
+	const auto bob = ah * 0.044 * std::sin(wobbleTime * 1.35 + index * 1.65);
 
 	const auto xOffset = rx * std::cos(angle);
 	const auto rawZ = std::sin(angle);
-	const auto rawY = ry * std::sin(angle + 0.28)
+	const auto rawY = ry * std::sin(angle + 0.30)
 		+ inclination * ah * std::cos(angle * 0.5 + index * 0.9)
 		+ bob;
 
 	// Apply interactive vertical 3D pitch rotation around the X axis.
 	const auto cosP = std::cos(clampedPitch);
 	const auto sinP = std::sin(clampedPitch);
-	const auto yOffset = rawY * cosP + (rawZ * ah * 0.34) * sinP;
+	const auto yOffset = rawY * cosP + (rawZ * ah * 0.36) * sinP;
 	const auto orbitZ = std::clamp(rawZ * cosP - (rawY / std::max(1., ah * 0.45)) * sinP, -1., 1.);
 	// When grabbed by the user, smoothly pull the individual bubble to the front.
 	const auto z = orbitZ * (1.0 - grab) + 1.0 * grab;
 
 	const auto depth = (z + 1.0) * 0.5;
-	const auto perspScale = 0.68 + 0.40 * depth;
+	const auto perspScale = 0.64 + 0.48 * depth;
 	const auto hoverBoost = 1.0 + 0.11 * hover + 0.10 * grab;
 	const auto scale = perspScale * hoverBoost;
 
 	const auto collapseEase = 1.0 - std::pow(1.0 - clampedProgress, 2.0);
-	const auto baseRadius = std::max(14.5, aw * 0.174);
+	const auto baseRadius = std::max(19.0, aw * 0.232);
 	out.bubbleRadius = baseRadius * scale * (0.40 + 0.60 * clampedProgress);
 
 	// Keep orbital base above the profile name below the avatar.
-	const auto maxCenterY = userpicRect.bottom() - out.bubbleRadius * 0.25;
-	const auto minCenterY = std::max(out.bubbleRadius + 4., float64(userpicRect.top()) - ah * 0.18);
+	const auto maxCenterY = userpicRect.bottom() - out.bubbleRadius * 0.12;
+	const auto minCenterY = std::max(out.bubbleRadius + 4., float64(userpicRect.top()) - ah * 0.20);
 	const auto baseY = std::clamp(
 		acy + yOffset * clampedProgress,
 		minCenterY,
