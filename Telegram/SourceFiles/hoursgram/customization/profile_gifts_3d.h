@@ -24,7 +24,7 @@ struct GiftOrbLayout {
 	float64 z = 0.; // [-1, +1]: < 0 behind avatar, >= 0 in front of avatar.
 	float64 scale = 1.;
 	float64 opacity = 1.;
-	float64 bubbleRadius = 28.;
+	float64 bubbleRadius = 20.;
 	float64 wobblePhase = 0.;
 	int index = 0;
 };
@@ -32,7 +32,9 @@ struct GiftOrbLayout {
 [[nodiscard]] GiftOrbLayout ComputeGiftOrbLayout(
 	int index,
 	int count,
-	float64 timeSeconds,
+	float64 orbitAngle,
+	float64 pitch,
+	float64 wobbleTime,
 	float64 progress,
 	const QRect &userpicRect,
 	int topBarWidth,
@@ -46,11 +48,16 @@ void PaintGiftBubble3D(
 	const QColor &tintEdge,
 	float64 hoverAmount);
 
-void PaintGiftTooltip3D(
-	QPainter &p,
+[[nodiscard]] QRect ComputeGiftTooltipRect3D(
 	const GiftOrbLayout &orb,
 	const QString &label,
 	const QRect &bounds,
-	float64 hoverAmount);
+	int maxBottomY);
+
+void PaintGiftTooltip3D(
+	QPainter &p,
+	const QRect &pillRect,
+	const QString &label,
+	float64 opacity);
 
 } // namespace HoursGram::Customization

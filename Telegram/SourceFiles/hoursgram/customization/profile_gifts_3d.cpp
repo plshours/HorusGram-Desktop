@@ -11,6 +11,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_basic.h"
 
 #include <QtGui/QConicalGradient>
+#include <QtGui/QFontMetricsF>
 #include <QtGui/QPainterPath>
 #include <QtGui/QRadialGradient>
 
@@ -22,23 +23,16 @@ namespace HoursGram::Customization {
 namespace {
 
 constexpr auto kTwoPi = 6.28318530717958647692;
-constexpr auto kOrbitAngularSpeed = 0.44; // Full 3D revolution ~14.3 s.
 constexpr auto kBlobSegments = 28;
 
-[[nodiscard]] QColor BlendColors(
-		const QColor &base,
-		const QColor &tint,
-		float64 tintWeight,
+[[nodiscard]] QColor MixWithWhite(
+		const QColor &c,
+		float64 whiteAmount,
 		int alpha) {
-	if (!tint.isValid() || tintWeight <= 0.) {
-		auto out = base;
-		out.setAlpha(std::clamp(alpha, 0, 255));
-		return out;
-	}
-	const auto w = std::clamp(tintWeight, 0., 1.);
-	const auto r = int(std::lround(base.red() * (1. - w) + tint.red() * w));
-	const auto g = int(std::lround(base.green() * (1. - w) + tint.green() * w));
-	const auto b = int(std::lround(base.blue() * (1. - w) + tint.blue() * w));
+	const auto w = std::clamp(whiteAmount, 0., 1.);
+	const auto r = int(std::lround(c.red() + (255. - c.red()) * w));
+	const auto g = int(std::lround(c.green() + (255. - c.green()) * w));
+	const auto b = int(std::lround(c.blue() + (255. - c.blue()) * w));
 	return QColor(
 		std::clamp(r, 0, 255),
 		std::clamp(g, 0, 255),
@@ -46,8 +40,45 @@ constexpr auto kBlobSegments = 28;
 		std::clamp(alpha, 0, 255));
 }
 
-// Builds a smooth C1-continuous organic liquid soap-bubble contour using
-// gentle 2-lobe and 3-lobe harmonic radius modulation.
+[[nodiscard]] QColor MixColors(
+		const QColor &a,
+		const QColor &b,
+		float64 t,
+		int alpha) {
+	const auto w = std::clamp(t, 0., 1.);
+	const auto r = int(std::lround(a.red() * (1. - w) + b.red() * w));
+	const auto g = int(std::lround(a.green() * (1. - w) + b.green() * w));
+	const auto bl = int(std::lround(a.blue() * (1. - w) + b.blue() * w));
+	return QColor(
+		std::clamp(r, 0, 255),
+		std::clamp(g, 0, 255),
+		std::clamp(bl, 0, 255),
+		std::clamp(alpha, 0, 255));
+}
+
+// Shifts hue slightly for a subtle glass iridescence that still stays faithful
+// to the gift's own backdrop color palette.
+[[nodiscard]] QColor ShiftHueSoft(
+		const QColor &c,
+		int hueDeltaDeg,
+		float64 lighten,
+		int alpha) {
+	auto h = 0;
+	auto s = 0;
+	auto l = 0;
+	c.getHsl(&h, &s, &l);
+	if (h < 0) {
+		return MixWithWhite(c, lighten, alpha);
+	}
+	const auto nh = (h + hueDeltaDeg + 360) % 360;
+	const auto ns = std::clamp(int(std::lround(s * 1.08)), 30, 255);
+	const auto nl = std::clamp(
+		int(std::lround(l + (255. - l) * std::clamp(lighten, 0., 1.))),
+		40,
+		245);
+	return QColor::fromHsl(nh, ns, nl, std::clamp(alpha, 0, 255));
+}
+
 [[nodiscard]] QPainterPath BuildOrganicBubblePath(
 		const QPointF &center,
 		float64 radius,
@@ -60,8 +91,8 @@ constexpr auto kBlobSegments = 28;
 	for (auto i = 0; i < kBlobSegments; ++i) {
 		const auto theta = (kTwoPi * i) / kBlobSegments;
 		const auto deform = 1.0
-			+ 0.058 * std::sin(2.0 * theta + phase * 1.12 + s1)
-			+ 0.036 * std::cos(3.0 * theta - phase * 0.84 + s2);
+			+ 0.052 * std::sin(2.0 * theta + phase * 1.12 + s1)
+			+ 0.032 * std::cos(3.0 * theta - phase * 0.84 + s2);
 		const auto r = radius * deform;
 		pts.emplace_back(
 			center.x() + r * std::cos(theta),
@@ -81,12 +112,20 @@ constexpr auto kBlobSegments = 28;
 	return path;
 }
 
+[[nodiscard]] QFont TooltipFont() {
+	auto font = QFont(st::semiboldFont->f);
+	font.setPixelSize(style::ConvertScale(11));
+	return font;
+}
+
 } // namespace
 
 GiftOrbLayout ComputeGiftOrbLayout(
 		int index,
 		int count,
-		float64 timeSeconds,
+		float64 orbitAngle,
+		float64 pitch,
+		float64 wobbleTime,
 		float64 progress,
 		const QRect &userpicRect,
 		int topBarWidth,
@@ -96,49 +135,62 @@ GiftOrbLayout ComputeGiftOrbLayout(
 
 	const auto clampedProgress = std::clamp(progress, 0., 1.);
 	const auto hover = std::clamp(hoverAmount, 0., 1.);
+	const auto clampedPitch = std::clamp(pitch, -0.75, 0.75);
 
 	const auto acx = userpicRect.x() + userpicRect.width() * 0.5;
-	const auto acy = userpicRect.y() + userpicRect.height() * 0.5;
+	const auto acy = userpicRect.y() + userpicRect.height() * 0.46;
 	const auto aw = float64(std::max(1, userpicRect.width()));
 	const auto ah = float64(std::max(1, userpicRect.height()));
 
 	const auto safeCount = std::max(1, count);
 	const auto baseAngle = (kTwoPi * index) / safeCount;
-	const auto angle = baseAngle + timeSeconds * kOrbitAngularSpeed;
+	const auto angle = baseAngle + orbitAngle;
 
-	// Horizontal orbit radius fits neatly inside the TopBar with side margin.
-	const auto maxRx = std::max(aw * 0.85, topBarWidth * 0.42 - aw * 0.28);
-	const auto rx = std::min(aw * 1.24, maxRx);
-	const auto ry = ah * 0.40;
+	const auto maxRx = std::max(aw * 0.85, topBarWidth * 0.42 - aw * 0.22);
+	const auto rx = std::min(aw * 1.18, maxRx);
+	const auto ry = ah * 0.26;
 
-	// Give each orb its own gentle orbital inclination and vertical drift so
-	// bubbles float in a lively 3D cloud around the avatar instead of one line.
-	const auto inclination = 0.26 * std::sin(float64(index) * 2.13 + 0.55);
-	const auto bob = ah * 0.055 * std::sin(timeSeconds * 1.35 + index * 1.65);
+	// Per-gift gentle inclination so orbs form a lively 3D ring around the avatar
+	// without drooping down onto the profile title or status text.
+	const auto inclination = 0.16 * std::sin(float64(index) * 2.13 + 0.55);
+	const auto bob = ah * 0.036 * std::sin(wobbleTime * 1.35 + index * 1.65);
 
 	const auto xOffset = rx * std::cos(angle);
-	const auto z = std::sin(angle); // -1 behind avatar, +1 in front of avatar.
-	const auto yOffset = ry * std::sin(angle + 0.34)
+	const auto rawZ = std::sin(angle);
+	const auto rawY = ry * std::sin(angle + 0.28)
 		+ inclination * ah * std::cos(angle * 0.5 + index * 0.9)
 		+ bob;
 
-	// Perspective depth factor in [0, 1].
+	// Apply interactive vertical 3D pitch rotation around the X axis.
+	const auto cosP = std::cos(clampedPitch);
+	const auto sinP = std::sin(clampedPitch);
+	const auto yOffset = rawY * cosP + (rawZ * ah * 0.34) * sinP;
+	const auto z = std::clamp(rawZ * cosP - (rawY / std::max(1., ah * 0.45)) * sinP, -1., 1.);
+
 	const auto depth = (z + 1.0) * 0.5;
-	const auto perspScale = 0.62 + 0.54 * depth;
-	const auto hoverBoost = 1.0 + 0.14 * hover;
+	const auto perspScale = 0.68 + 0.40 * depth;
+	const auto hoverBoost = 1.0 + 0.11 * hover;
 	const auto scale = perspScale * hoverBoost;
 
 	const auto collapseEase = 1.0 - std::pow(1.0 - clampedProgress, 2.0);
+	const auto baseRadius = std::max(14.5, aw * 0.174);
+	out.bubbleRadius = baseRadius * scale * (0.40 + 0.60 * clampedProgress);
+
+	// Keep bubbles above the profile name below the avatar.
+	const auto maxCenterY = userpicRect.bottom() - out.bubbleRadius * 0.25;
+	const auto minCenterY = std::max(out.bubbleRadius + 4., float64(userpicRect.top()) - ah * 0.18);
+	const auto targetY = std::clamp(
+		acy + yOffset * clampedProgress,
+		minCenterY,
+		std::max(minCenterY, maxCenterY));
+
 	out.center = QPointF(
 		acx + xOffset * collapseEase,
-		acy + yOffset * clampedProgress);
+		targetY);
 	out.z = z;
 	out.scale = scale;
-	out.opacity = (0.62 + 0.38 * depth) * clampedProgress;
-
-	const auto baseRadius = std::max(22.0, aw * 0.262);
-	out.bubbleRadius = baseRadius * scale * (0.40 + 0.60 * clampedProgress);
-	out.wobblePhase = timeSeconds * 1.45 + float64(index) * 1.2;
+	out.opacity = (0.66 + 0.34 * depth) * clampedProgress;
+	out.wobblePhase = wobbleTime * 1.45 + float64(index) * 1.2;
 	return out;
 }
 
@@ -158,6 +210,14 @@ void PaintGiftBubble3D(
 	const auto r = orb.bubbleRadius;
 	const auto c = orb.center;
 
+	const auto hasGiftBg = tintCenter.isValid() || tintEdge.isValid();
+	const auto coreBase = tintCenter.isValid()
+		? tintCenter
+		: (tintEdge.isValid() ? tintEdge : QColor(120, 134, 255));
+	const auto edgeBase = tintEdge.isValid()
+		? tintEdge
+		: (tintCenter.isValid() ? tintCenter.darker(135) : QColor(155, 118, 255));
+
 	const auto blob = BuildOrganicBubblePath(c, r, orb.wobblePhase, orb.index);
 
 	p.save();
@@ -169,103 +229,113 @@ void PaintGiftBubble3D(
 		const auto shadowOffset = QPointF(0., r * 0.12);
 		const auto shadowRadius = r * 1.18;
 		auto shadowGrad = QRadialGradient(c + shadowOffset, shadowRadius);
-		const auto shadowAlpha = int(std::lround(26. + 46. * depth + 18. * hover));
-		shadowGrad.setColorAt(0.0, QColor(8, 6, 18, shadowAlpha));
-		shadowGrad.setColorAt(0.68, QColor(12, 8, 24, shadowAlpha / 2));
+		const auto shadowAlpha = int(std::lround(24. + 42. * depth + 16. * hover));
+		shadowGrad.setColorAt(0.0, QColor(6, 5, 14, shadowAlpha));
+		shadowGrad.setColorAt(0.68, QColor(10, 8, 20, shadowAlpha / 2));
 		shadowGrad.setColorAt(1.0, QColor(0, 0, 0, 0));
 		p.setPen(Qt::NoPen);
 		p.setBrush(shadowGrad);
 		p.drawEllipse(c + shadowOffset, shadowRadius, shadowRadius * 0.94);
 	}
 
-	// 2. Iridescent liquid-glass soap-bubble body clipped inside organic contour.
+	// 2. Translucent glass bubble tinted directly by the gift's backdrop colors.
 	p.save();
 	p.setClipPath(blob);
 
-	// Translucent periwinkle/lavender core blended subtly with the gift's tint.
 	{
 		const auto coreCenter = QPointF(c.x() - r * 0.14, c.y() - r * 0.16);
-		auto bodyGrad = QRadialGradient(coreCenter, r * 1.16);
+		auto bodyGrad = QRadialGradient(coreCenter, r * 1.14);
 		bodyGrad.setColorAt(
 			0.0,
-			BlendColors(QColor(118, 134, 255), tintCenter, 0.22, 118));
+			MixWithWhite(coreBase, 0.16, 132));
 		bodyGrad.setColorAt(
-			0.56,
-			BlendColors(QColor(148, 120, 255), tintEdge, 0.20, 148));
+			0.60,
+			MixColors(coreBase, edgeBase, 0.55, 162));
 		bodyGrad.setColorAt(
-			0.86,
-			BlendColors(QColor(218, 158, 232), tintCenter, 0.15, 188));
+			0.88,
+			MixWithWhite(edgeBase, 0.22, 194));
 		bodyGrad.setColorAt(
 			1.0,
-			QColor(255, 212, 176, 215));
+			MixWithWhite(coreBase, 0.52, 220));
 		p.setPen(Qt::NoPen);
 		p.setBrush(bodyGrad);
 		p.drawPath(blob);
 	}
 
-	// Thin-film iridescent rim sweep (gold / peach / magenta / cyan / violet).
+	// Gift-harmonized iridescent rim sweep around the glass contour.
 	{
 		const auto angleDeg = std::fmod(
-			orb.wobblePhase * 22.0 + orb.index * 57.0,
+			orb.wobblePhase * 20.0 + orb.index * 57.0,
 			360.0);
 		auto irid = QConicalGradient(c, angleDeg);
 		const auto filmAlpha = int(std::lround(145. + 45. * depth + 35. * hover));
-		irid.setColorAt(0.00, QColor(255, 214, 130, filmAlpha));
-		irid.setColorAt(0.20, QColor(255, 136, 192, filmAlpha));
-		irid.setColorAt(0.45, QColor(146, 124, 255, filmAlpha));
-		irid.setColorAt(0.70, QColor(126, 206, 255, filmAlpha));
-		irid.setColorAt(0.88, QColor(255, 224, 152, filmAlpha));
-		irid.setColorAt(1.00, QColor(255, 214, 130, filmAlpha));
+		if (hasGiftBg) {
+			const auto c0 = MixWithWhite(coreBase, 0.52, filmAlpha);
+			const auto c1 = ShiftHueSoft(coreBase, 24, 0.34, filmAlpha);
+			const auto c2 = MixWithWhite(edgeBase, 0.28, filmAlpha);
+			const auto c3 = ShiftHueSoft(coreBase, -26, 0.38, filmAlpha);
+			irid.setColorAt(0.00, c0);
+			irid.setColorAt(0.25, c1);
+			irid.setColorAt(0.50, c2);
+			irid.setColorAt(0.75, c3);
+			irid.setColorAt(1.00, c0);
+		} else {
+			irid.setColorAt(0.00, QColor(255, 214, 130, filmAlpha));
+			irid.setColorAt(0.25, QColor(255, 136, 192, filmAlpha));
+			irid.setColorAt(0.50, QColor(146, 124, 255, filmAlpha));
+			irid.setColorAt(0.75, QColor(126, 206, 255, filmAlpha));
+			irid.setColorAt(1.00, QColor(255, 214, 130, filmAlpha));
+		}
 
-		auto innerRimPen = QPen(QBrush(irid), std::max(3.5, r * 0.24));
+		auto innerRimPen = QPen(QBrush(irid), std::max(2.6, r * 0.20));
 		innerRimPen.setJoinStyle(Qt::RoundJoin);
 		p.setPen(innerRimPen);
 		p.setBrush(Qt::NoBrush);
 		p.drawPath(blob);
 	}
 
-	// Soft top-left specular crescent highlight for spherical glass volume.
+	// Crisp top-left liquid glass specular highlight.
 	{
 		const auto specCenter = QPointF(c.x() - r * 0.28, c.y() - r * 0.34);
-		auto specGrad = QRadialGradient(specCenter, r * 0.62);
-		specGrad.setColorAt(0.0, QColor(255, 252, 244, 178));
-		specGrad.setColorAt(0.45, QColor(255, 240, 220, 72));
+		auto specGrad = QRadialGradient(specCenter, r * 0.60);
+		specGrad.setColorAt(0.0, QColor(255, 253, 248, 170));
+		specGrad.setColorAt(0.45, MixWithWhite(coreBase, 0.75, 68));
 		specGrad.setColorAt(1.0, QColor(255, 255, 255, 0));
 		p.setPen(Qt::NoPen);
 		p.setBrush(specGrad);
-		p.drawEllipse(specCenter, r * 0.56, r * 0.42);
+		p.drawEllipse(specCenter, r * 0.54, r * 0.40);
 	}
 
-	// Warm bottom-right internal refraction bounce glow.
+	// Subtle bottom-right internal bounce glow in the gift's lighter tone.
 	{
 		const auto bounceCenter = QPointF(c.x() + r * 0.28, c.y() + r * 0.34);
-		auto bounceGrad = QRadialGradient(bounceCenter, r * 0.58);
-		bounceGrad.setColorAt(0.0, QColor(255, 196, 146, 118));
-		bounceGrad.setColorAt(0.55, QColor(255, 150, 200, 48));
-		bounceGrad.setColorAt(1.0, QColor(255, 180, 150, 0));
+		auto bounceGrad = QRadialGradient(bounceCenter, r * 0.56);
+		bounceGrad.setColorAt(0.0, MixWithWhite(coreBase, 0.55, 110));
+		bounceGrad.setColorAt(0.55, MixWithWhite(edgeBase, 0.35, 42));
+		bounceGrad.setColorAt(1.0, QColor(255, 255, 255, 0));
 		p.setPen(Qt::NoPen);
 		p.setBrush(bounceGrad);
-		p.drawEllipse(bounceCenter, r * 0.54, r * 0.44);
+		p.drawEllipse(bounceCenter, r * 0.50, r * 0.40);
 	}
 
-	// Tiny sparkling stardust specks inside the bubble glass.
+	// Delicate stardust glints inside the bubble.
 	{
 		p.setPen(Qt::NoPen);
-		for (auto s = 0; s < 4; ++s) {
-			const auto sa = orb.wobblePhase * 0.35 + orb.index * 1.9 + s * 1.57;
-			const auto sr = r * (0.48 + 0.24 * ((s % 2 == 0) ? 1.0 : 0.65));
+		for (auto s = 0; s < 3; ++s) {
+			const auto sa = orb.wobblePhase * 0.35 + orb.index * 1.9 + s * 2.09;
+			const auto sr = r * (0.50 + 0.22 * ((s % 2 == 0) ? 1.0 : 0.65));
 			const auto sx = c.x() + sr * std::cos(sa);
 			const auto sy = c.y() + sr * std::sin(sa);
 			const auto twinkle = 0.45 + 0.55 * std::sin(orb.wobblePhase * 2.1 + s * 2.3);
-			const auto dotR = std::max(0.9, r * 0.036 * (0.8 + 0.4 * twinkle));
-			p.setBrush(QColor(255, 246, 225, int(std::lround(165. * twinkle))));
+			const auto dotR = std::max(0.8, r * 0.034 * (0.8 + 0.4 * twinkle));
+			p.setBrush(MixWithWhite(coreBase, 0.85, int(std::lround(155. * twinkle))));
 			p.drawEllipse(QPointF(sx, sy), dotR, dotR);
 		}
 	}
 
-	// 3. Gift sticker rendered smoothly inside the 3D glass orb.
+	// 3. Sharp gift sticker centered inside the bubble.
 	if (!stickerFrame.isNull()) {
-		const auto stickerSide = r * 1.18;
+		const auto stickerSide = r * 1.24;
 		const auto stickerRect = QRectF(
 			c.x() - stickerSide * 0.5,
 			c.y() - stickerSide * 0.5,
@@ -275,33 +345,37 @@ void PaintGiftBubble3D(
 		p.drawImage(stickerRect, stickerFrame);
 	}
 
-	// Subtle top glass glaze over the sticker so it feels encased inside glass.
+	// Light glass glaze over the sticker so it sits inside the bubble.
 	{
-		const auto glazeCenter = QPointF(c.x() - r * 0.22, c.y() - r * 0.32);
-		auto glaze = QRadialGradient(glazeCenter, r * 0.72);
-		glaze.setColorAt(0.0, QColor(255, 255, 255, 58 + int(24. * hover)));
-		glaze.setColorAt(0.5, QColor(255, 245, 235, 16));
+		const auto glazeCenter = QPointF(c.x() - r * 0.24, c.y() - r * 0.34);
+		auto glaze = QRadialGradient(glazeCenter, r * 0.66);
+		glaze.setColorAt(0.0, QColor(255, 255, 255, 48 + int(22. * hover)));
+		glaze.setColorAt(0.5, QColor(255, 255, 255, 12));
 		glaze.setColorAt(1.0, QColor(255, 255, 255, 0));
 		p.setPen(Qt::NoPen);
 		p.setBrush(glaze);
-		p.drawEllipse(glazeCenter, r * 0.62, r * 0.42);
+		p.drawEllipse(glazeCenter, r * 0.58, r * 0.38);
 	}
 
 	p.restore(); // End clipPath.
 
-	// 4. Crisp outer pearlescent glass rim outline.
+	// 4. Crisp outer pearlescent glass outline tinted by gift backdrop.
 	{
 		const auto rimAngle = std::fmod(
-			orb.wobblePhase * 22.0 + orb.index * 57.0 + 40.0,
+			orb.wobblePhase * 20.0 + orb.index * 57.0 + 40.0,
 			360.0);
 		auto rimGrad = QConicalGradient(c, rimAngle);
-		const auto rimAlpha = int(std::lround(170. + 55. * depth + 30. * hover));
-		rimGrad.setColorAt(0.00, QColor(255, 232, 185, rimAlpha));
-		rimGrad.setColorAt(0.28, QColor(255, 175, 215, rimAlpha));
-		rimGrad.setColorAt(0.55, QColor(180, 170, 255, rimAlpha));
-		rimGrad.setColorAt(0.80, QColor(175, 230, 255, rimAlpha));
-		rimGrad.setColorAt(1.00, QColor(255, 232, 185, rimAlpha));
-		auto pen = QPen(QBrush(rimGrad), 1.25 + 0.65 * hover);
+		const auto rimAlpha = int(std::lround(175. + 55. * depth + 25. * hover));
+		const auto r0 = MixWithWhite(coreBase, 0.68, rimAlpha);
+		const auto r1 = ShiftHueSoft(coreBase, 22, 0.52, rimAlpha);
+		const auto r2 = MixWithWhite(edgeBase, 0.45, rimAlpha);
+		const auto r3 = ShiftHueSoft(coreBase, -22, 0.56, rimAlpha);
+		rimGrad.setColorAt(0.00, r0);
+		rimGrad.setColorAt(0.28, r1);
+		rimGrad.setColorAt(0.55, r2);
+		rimGrad.setColorAt(0.80, r3);
+		rimGrad.setColorAt(1.00, r0);
+		auto pen = QPen(QBrush(rimGrad), 1.15 + 0.55 * hover);
 		pen.setJoinStyle(Qt::RoundJoin);
 		p.setPen(pen);
 		p.setBrush(Qt::NoBrush);
@@ -311,14 +385,57 @@ void PaintGiftBubble3D(
 	p.restore();
 }
 
-void PaintGiftTooltip3D(
-		QPainter &p,
+QRect ComputeGiftTooltipRect3D(
 		const GiftOrbLayout &orb,
 		const QString &label,
 		const QRect &bounds,
-		float64 hoverAmount) {
-	const auto alpha = std::clamp(hoverAmount, 0., 1.) * orb.opacity;
-	if (alpha <= 0.04 || label.isEmpty()) {
+		int maxBottomY) {
+	if (label.isEmpty() || bounds.isEmpty()) {
+		return QRect();
+	}
+	const auto font = TooltipFont();
+	const auto fm = QFontMetricsF(font);
+	const auto textW = fm.horizontalAdvance(label);
+	const auto padX = float64(style::ConvertScale(8));
+	const auto padY = float64(style::ConvertScale(3));
+	const auto pillW = std::ceil(textW + padX * 2.);
+	const auto pillH = std::ceil(fm.height() + padY * 2.);
+
+	const auto margin = float64(style::ConvertScale(8));
+	const auto gap = float64(style::ConvertScale(5));
+	auto x = orb.center.x() - pillW * 0.5;
+	x = std::clamp(
+		x,
+		bounds.left() + margin,
+		std::max(bounds.left() + margin, bounds.right() - margin - pillW));
+
+	// Prefer placing above the bubble so it never covers the profile name/status.
+	auto y = orb.center.y() - orb.bubbleRadius - pillH - gap;
+	const auto bottomLimit = float64(std::min(
+		bounds.bottom() - int(margin),
+		maxBottomY > 0 ? maxBottomY : bounds.bottom() - int(margin)));
+	if (y < bounds.top() + margin) {
+		y = orb.center.y() + orb.bubbleRadius + gap;
+	}
+	y = std::clamp(
+		y,
+		bounds.top() + margin,
+		std::max(bounds.top() + margin, bottomLimit - pillH));
+
+	return QRect(
+		int(std::lround(x)),
+		int(std::lround(y)),
+		int(pillW),
+		int(pillH));
+}
+
+void PaintGiftTooltip3D(
+		QPainter &p,
+		const QRect &pillRect,
+		const QString &label,
+		float64 opacity) {
+	const auto alpha = std::clamp(opacity, 0., 1.);
+	if (alpha <= 0.04 || label.isEmpty() || pillRect.isEmpty()) {
 		return;
 	}
 
@@ -326,39 +443,15 @@ void PaintGiftTooltip3D(
 	auto hq = PainterHighQualityEnabler(p);
 	p.setOpacity(alpha);
 
-	const auto &font = st::semiboldFont;
-	p.setFont(font);
+	const auto rect = QRectF(pillRect).adjusted(0.5, 0.5, -0.5, -0.5);
+	const auto radius = rect.height() * 0.5;
 
-	const auto textW = float64(font->width(label));
-	const auto padX = float64(style::ConvertScale(9));
-	const auto padY = float64(style::ConvertScale(4));
-	const auto pillW = textW + padX * 2.;
-	const auto pillH = float64(font->height) + padY * 2.;
-
-	const auto margin = float64(style::ConvertScale(8));
-	auto x = orb.center.x() - pillW * 0.5;
-	x = std::clamp(
-		x,
-		bounds.left() + margin,
-		std::max(bounds.left() + margin, bounds.right() - margin - pillW));
-
-	auto y = orb.center.y() + orb.bubbleRadius + style::ConvertScale(6);
-	if (y + pillH > bounds.bottom() - margin) {
-		y = orb.center.y() - orb.bubbleRadius - pillH - style::ConvertScale(6);
-	}
-	y = std::clamp(
-		y,
-		bounds.top() + margin,
-		std::max(bounds.top() + margin, bounds.bottom() - margin - pillH));
-
-	const auto rect = QRectF(x, y, pillW, pillH);
-	const auto radius = pillH * 0.5;
-
-	p.setPen(QPen(QColor(255, 255, 255, 52), 1.0));
-	p.setBrush(QColor(18, 19, 24, 224));
+	p.setPen(QPen(QColor(255, 255, 255, 58), 1.0));
+	p.setBrush(QColor(16, 17, 22, 232));
 	p.drawRoundedRect(rect, radius, radius);
 
-	p.setPen(QColor(248, 249, 252, 245));
+	p.setFont(TooltipFont());
+	p.setPen(QColor(248, 249, 252, 248));
 	p.drawText(rect, Qt::AlignCenter, label);
 
 	p.restore();

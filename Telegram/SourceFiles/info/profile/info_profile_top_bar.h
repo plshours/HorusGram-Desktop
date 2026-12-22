@@ -166,6 +166,9 @@ public:
 protected:
 	void resizeEvent(QResizeEvent *e) override;
 	void paintEvent(QPaintEvent *e) override;
+	void mousePressEvent(QMouseEvent *e) override;
+	void mouseMoveEvent(QMouseEvent *e) override;
+	void mouseReleaseEvent(QMouseEvent *e) override;
 
 private:
 	[[nodiscard]] bool clipTouchesRoundedCorners(const QRect &clip) const;
@@ -235,6 +238,10 @@ private:
 	[[nodiscard]] bool use3dGiftsOrbit() const;
 	void syncGifts3dAnimation();
 	void stepGifts3dAnimation(crl::time now);
+	void updateGifts3dTooltip();
+	void startGifts3dDrag(const QPointF &globalPos);
+	void moveGifts3dDrag(const QPointF &globalPos);
+	void endGifts3dDrag();
 	void paintPinnedToTopGifts3D(
 		QPainter &p,
 		const QRect &clip,
@@ -427,7 +434,19 @@ private:
 	std::unique_ptr<Ui::Animations::Simple> _giftsHiding;
 	Ui::Animations::Basic _gifts3dOrbit;
 	crl::time _gifts3dLastTick = 0;
-	float64 _gifts3dTimeSeconds = 0.;
+	float64 _gifts3dOrbitAngle = 0.;
+	float64 _gifts3dPitch = 0.;
+	float64 _gifts3dVelocity = 0.;
+	float64 _gifts3dWobbleTime = 0.;
+	bool _gifts3dDragging = false;
+	bool _gifts3dDragMoved = false;
+	bool _gifts3dSuppressNextClick = false;
+	QPointF _gifts3dDragStartGlobal;
+	QPointF _gifts3dDragLastGlobal;
+	crl::time _gifts3dDragLastTime = 0;
+	base::unique_qptr<Ui::RpWidget> _gifts3dTooltip;
+	QString _gifts3dTooltipText;
+	float64 _gifts3dTooltipOpacity = 0.;
 	rpl::lifetime _giftsLoadingLifetime;
 
 	QBrush _storyOutlineBrush;
