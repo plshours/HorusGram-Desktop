@@ -1962,7 +1962,7 @@ version: 3
 """)
 
 stage('wallet-engine', """
-version: 4
+version: 5
 depends:patches/wallet-engine.patch
 win:
     SET "GIT_LFS_SKIP_SMUDGE=1"
@@ -1974,9 +1974,9 @@ win_mac:
     git checkout """ + walletEngineRevision + """
     git apply ../patches/wallet-engine.patch
 win:
-    python -c "import pathlib; [p.write_text(p.read_text(encoding='utf-8').replace('=1.0.229', '^1.0.228'), encoding='utf-8') for p in pathlib.Path('.').rglob('Cargo.toml') if '=1.0.229' in p.read_text(encoding='utf-8')]"
+    python -c "import pathlib; [p.write_text(p.read_text(encoding='utf-8').replace('=1.0.229', '1.0.228'), encoding='utf-8') for p in pathlib.Path('.').rglob('Cargo.toml') if '=1.0.229' in p.read_text(encoding='utf-8')]"
 mac:
-    python3 -c "import pathlib; [p.write_text(p.read_text(encoding='utf-8').replace('=1.0.229', '^1.0.228'), encoding='utf-8') for p in pathlib.Path('.').rglob('Cargo.toml') if '=1.0.229' in p.read_text(encoding='utf-8')]"
+    python3 -c "import pathlib; [p.write_text(p.read_text(encoding='utf-8').replace('=1.0.229', '1.0.228'), encoding='utf-8') for p in pathlib.Path('.').rglob('Cargo.toml') if '=1.0.229' in p.read_text(encoding='utf-8')]"
 """)
 
 # Every Rust library is built into one archive. A Rust staticlib carries its
