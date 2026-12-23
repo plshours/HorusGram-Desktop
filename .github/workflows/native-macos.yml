@@ -38,29 +38,28 @@ jobs:
     steps:
       - name: Free up disk space
         run: |
-          ACTIVE_XCODE=$(xcode-select -p | sed 's|/Contents/Developer||')
-          echo "Active Xcode: $ACTIVE_XCODE"
-          for app in /Applications/Xcode*.app; do
-            if [ -d "$app" ] && [ "$app" != "$ACTIVE_XCODE" ]; then
-              echo "Removing unused $app"
-              sudo rm -rf "$app" || true
-            fi
-          done
-          xcrun simctl delete all 2>/dev/null || true
-          xcrun simctl runtime delete all 2>/dev/null || true
-          sudo rm -rf \
-            /Users/runner/Library/Android \
-            /usr/local/lib/android \
-            /usr/local/share/dotnet \
-            /opt/homebrew/share/dotnet \
-            /Users/runner/.dotnet \
-            /Users/runner/.ghcup \
-            /Library/Developer/CoreSimulator/Volumes/* 2>/dev/null || true
+          FREE_GB=$(df -g / | awk 'NR==2 {print $4}')
+          echo "Free disk before cleanup: ${FREE_GB} GB"
+          if [ "$FREE_GB" -lt 45 ]; then
+            ACTIVE_XCODE=$(xcode-select -p | sed 's|/Contents/Developer||')
+            for app in /Applications/Xcode*.app; do
+              if [ -d "$app" ] && [ "$app" != "$ACTIVE_XCODE" ]; then
+                sudo rm -rf "$app" &
+              fi
+            done
+            sudo rm -rf /Users/runner/Library/Android /usr/local/lib/android &
+            sudo rm -rf /usr/local/share/dotnet /opt/homebrew/share/dotnet /Users/runner/.dotnet &
+            sudo rm -rf /Users/runner/.ghcup &
+            sudo rm -rf /Library/Developer/CoreSimulator/Volumes/* 2>/dev/null &
+            wait || true
+          fi
           df -h /
 
       - name: Install build tools
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+          HOMEBREW_NO_INSTALL_CLEANUP: 1
         run: |
-          brew update || true
           brew install automake libtool cmake wget pkg-config gnu-tar ninja nasm meson sccache
           if ! command -v pwsh >/dev/null 2>&1; then
             brew install --cask powershell
@@ -73,6 +72,7 @@ jobs:
       - name: Check out source and submodules
         uses: actions/checkout@v7
         with:
+          fetch-depth: 1
           submodules: recursive
 
       - name: Apply HorusGram rounded buttons
@@ -128,6 +128,7 @@ jobs:
           done
           find "$LIBRARIES_DIR" -name '.git' -type d -prune -exec rm -rf {} + 2>/dev/null || true
           find "$LIBRARIES_DIR" -name '*.dSYM' -type d -prune -exec rm -rf {} + 2>/dev/null || true
+          find "$LIBRARIES_DIR" -name '*.o' -type f -delete 2>/dev/null || true
           du -sh "$LIBRARIES_DIR" "$THIRD_PARTY_DIR" || true
           df -h /
 
@@ -183,14 +184,14 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ~/.cache/sccache
-          key: macos-sccache-v1-${{ env.MAC_ARCH }}-${{ github.ref_name }}-${{ github.sha }}
+          key: macos-sccache-v2-${{ env.MAC_ARCH }}-${{ github.ref_name }}-${{ github.sha }}
           restore-keys: |
-            macos-sccache-v1-${{ env.MAC_ARCH }}-${{ github.ref_name }}-
-            macos-sccache-v1-${{ env.MAC_ARCH }}-main-
+            macos-sccache-v2-${{ env.MAC_ARCH }}-${{ github.ref_name }}-
+            macos-sccache-v2-${{ env.MAC_ARCH }}-main-
 
       - name: Configure HorusGram for macOS
         env:
-          SCCACHE_CACHE_SIZE: 2G
+          SCCACHE_CACHE_SIZE: 900M
         run: |
           export SCCACHE_DIR="$HOME/.cache/sccache"
           mkdir -p "$SCCACHE_DIR"
@@ -210,6 +211,9 @@ jobs:
             -GNinja \
             -B "$PWD/out/Release" \
             -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF \
+            -DCMAKE_CXX_FLAGS_RELEASE="-O2 -DNDEBUG" \
+            -DCMAKE_C_FLAGS_RELEASE="-O2 -DNDEBUG" \
             -DCMAKE_OSX_DEPLOYMENT_TARGET="$MACOSX_DEPLOYMENT_TARGET" \
             -DCMAKE_OSX_ARCHITECTURES="$OSX_ARCHS" \
             $MAC_ARCH_FLAG \
@@ -221,7 +225,7 @@ jobs:
 
       - name: Build HorusGram
         env:
-          SCCACHE_CACHE_SIZE: 2G
+          SCCACHE_CACHE_SIZE: 900M
         run: |
           set -o pipefail
           export SCCACHE_DIR="$HOME/.cache/sccache"
@@ -235,7 +239,21 @@ jobs:
         continue-on-error: true
         with:
           path: ~/.cache/sccache
-          key: macos-sccache-v1-${{ env.MAC_ARCH }}-${{ github.ref_name }}-${{ github.sha }}
+          key: macos-sccache-v2-${{ env.MAC_ARCH }}-${{ github.ref_name }}-${{ github.sha }}
+
+      - name: Prune older macOS sccache entries (stay under 10 GB)
+        if: always() && !cancelled()
+        continue-on-error: true
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CURRENT_KEY: macos-sccache-v2-${{ env.MAC_ARCH }}-${{ github.ref_name }}-${{ github.sha }}
+        run: |
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
+          $caches = (Invoke-RestMethod -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/caches?per_page=100" -Headers $headers).actions_caches
+          foreach ($c in ($caches | Where-Object { $_.key -like 'macos-sccache-*' -and $_.key -ne $env:CURRENT_KEY })) {
+            Invoke-RestMethod -Method Delete -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/caches/$($c.id)" -Headers $headers | Out-Null
+          }
 
       - name: Report build errors
         if: failure()

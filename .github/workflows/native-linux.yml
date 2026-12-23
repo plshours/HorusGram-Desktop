@@ -7,6 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
+  actions: write
   contents: read
 
 concurrency:
@@ -17,69 +18,93 @@ jobs:
   build:
     name: Build HorusGram (x86_64)
     runs-on: ubuntu-latest
-    timeout-minutes: 360
+    timeout-minutes: 240
 
     env:
-      # Pinned: the latest one no longer has ada, libde265 and libheif, which
-      # the tdesktop this fork is based on still links.
       BASE_IMAGE: ghcr.io/telegramdesktop/tdesktop/centos_env@sha256:e823c87dfeb6c9cbccdb1a06ac26c94db5018b5c0697985e4f86cc0f2804439f
       BUILD_IMAGE: hoursgram/centos_env:local
 
     steps:
       - name: Free up disk space
         run: |
-          # The runner ships with toolchains we never touch, and the build
-          # environment image alone is larger than what they leave behind.
-          # PowerShell stays: the lib_ui patch below runs on it.
-          sudo rm -rf \
-            /usr/local/lib/android \
-            /usr/share/dotnet \
-            /usr/share/swift \
-            /opt/ghc \
-            /usr/local/.ghcup \
-            /usr/local/lib/node_modules \
-            "${AGENT_TOOLSDIRECTORY:-/opt/hostedtoolcache}"
+          sudo rm -rf /usr/local/lib/android &
+          sudo rm -rf /usr/share/dotnet &
+          sudo rm -rf /usr/share/swift &
+          sudo rm -rf /opt/ghc /usr/local/.ghcup &
+          sudo rm -rf /usr/local/lib/node_modules &
+          sudo rm -rf "${AGENT_TOOLSDIRECTORY:-/opt/hostedtoolcache}" &
+          wait
           df -h /
 
       - name: Move Docker onto the large disk
         run: |
-          # / has around 20 GB free, /mnt has around 70 GB. The image and
-          # everything unpacked from it goes to the roomier one.
           sudo systemctl stop docker docker.socket
           sudo mkdir -p /mnt/docker
           echo '{ "data-root": "/mnt/docker" }' | sudo tee /etc/docker/daemon.json
           sudo systemctl start docker
-          docker info --format 'Docker root: {{.DockerRootDir}}'
           df -h / /mnt
 
       - name: Check out source and submodules
         uses: actions/checkout@v7
         with:
+          fetch-depth: 1
           submodules: recursive
 
       - name: Apply HorusGram rounded buttons
         shell: pwsh
         run: .github/scripts/patch_lib_ui.ps1
 
+      - name: Restore cached protobuf v30.2 (saves ~10 min)
+        id: protobuf-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: .github/docker/protobuf-install.tar.gz
+          key: linux-protobuf-v30.2-centos8-v1
+
+      - name: Build protobuf v30.2 once on cache miss
+        if: steps.protobuf-cache.outputs.cache-hit != 'true'
+        run: |
+          docker pull "$BASE_IMAGE"
+          docker run --rm --user root -v "$PWD/.github/docker:/out" "$BASE_IMAGE" bash -ec '
+            git clone -b v30.2 --depth=1 --recursive --shallow-submodules \
+              https://github.com/protocolbuffers/protobuf.git /tmp/protobuf
+            cd /tmp/protobuf
+            cmake -B build -GNinja . \
+              -DCMAKE_BUILD_TYPE=Release \
+              -Dprotobuf_BUILD_TESTS=OFF \
+              -Dprotobuf_BUILD_PROTOBUF_BINARIES=ON \
+              -Dprotobuf_BUILD_LIBPROTOC=ON \
+              -Dprotobuf_WITH_ZLIB=OFF
+            cmake --build build --parallel "$(nproc)"
+            DESTDIR=/tmp/pbroot cmake --install build
+            tar -czf /out/protobuf-install.tar.gz -C /tmp/pbroot .
+          '
+          ls -lh .github/docker/protobuf-install.tar.gz
+
+      - name: Save cached protobuf v30.2
+        if: steps.protobuf-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        continue-on-error: true
+        with:
+          path: .github/docker/protobuf-install.tar.gz
+          key: linux-protobuf-v30.2-centos8-v1
+
       - name: Build the environment
         run: |
-          # The shipped image is missing one library this fork still needs,
-          # so it gets one extra layer on top of it.
           docker pull "$BASE_IMAGE"
           docker build .github/docker \
             --build-arg "BASE=$BASE_IMAGE" \
             --tag "$BUILD_IMAGE"
-          df -h / /mnt
 
       - name: Restore Linux ccache
         id: linux-ccache
         uses: actions/cache/restore@v6
         with:
           path: .ccache
-          key: linux-ccache-v1-${{ github.ref_name }}-${{ github.sha }}
+          key: linux-ccache-v2-${{ github.ref_name }}-${{ github.sha }}
           restore-keys: |
-            linux-ccache-v1-${{ github.ref_name }}-
-            linux-ccache-v1-main-
+            linux-ccache-v2-${{ github.ref_name }}-
+            linux-ccache-v2-main-
 
       - name: Build HorusGram
         run: |
@@ -92,12 +117,16 @@ jobs:
             -e CONFIG=Release \
             -e KEEP_GOING=1 \
             -e CCACHE_DIR=/ccache \
-            -e CCACHE_MAXSIZE=1800M \
+            -e CCACHE_MAXSIZE=900M \
             -e CCACHE_COMPRESS=1 \
+            -e CCACHE_COMPRESSLEVEL=6 \
             -e CCACHE_SLOPPINESS=pch_defines,time_macros,include_file_mtime,include_file_ctime \
             "$BUILD_IMAGE" \
             /usr/src/tdesktop/Telegram/build/docker/centos_env/build.sh \
             -D CMAKE_CONFIGURATION_TYPES=Release \
+            -D CMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF \
+            -D CMAKE_CXX_FLAGS_RELEASE="-O2 -DNDEBUG" \
+            -D CMAKE_C_FLAGS_RELEASE="-O2 -DNDEBUG" \
             -D TDESKTOP_API_ID=${{ secrets.TDESKTOP_API_ID || '2040' }} \
             -D TDESKTOP_API_HASH=${{ secrets.TDESKTOP_API_HASH || 'b18441a1ff607e10a989891a5462e627' }} \
             -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON \
@@ -107,28 +136,39 @@ jobs:
           df -h / /mnt
 
       - name: Save Linux ccache
+        id: save-linux-ccache
         if: always() && !cancelled()
         uses: actions/cache/save@v6
         continue-on-error: true
         with:
           path: .ccache
-          key: linux-ccache-v1-${{ github.ref_name }}-${{ github.sha }}
+          key: linux-ccache-v2-${{ github.ref_name }}-${{ github.sha }}
+
+      - name: Prune older Linux ccache entries (stay under 10 GB)
+        if: always() && !cancelled()
+        continue-on-error: true
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CURRENT_KEY: linux-ccache-v2-${{ github.ref_name }}-${{ github.sha }}
+        run: |
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
+          $caches = (Invoke-RestMethod -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/caches?per_page=100" -Headers $headers).actions_caches
+          foreach ($c in ($caches | Where-Object { $_.key -like 'linux-ccache-*' -and $_.key -ne $env:CURRENT_KEY })) {
+            Invoke-RestMethod -Method Delete -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/caches/$($c.id)" -Headers $headers | Out-Null
+          }
 
       - name: Download tg-ws-proxy
         if: success()
         run: |
-          # A fixed release with a known hash: whatever is published later
-          # must not get into the build unseen.
           tag="v1.11.4"
           sha256="60df0ce2fab434a57ed8c72912e4570642bce74d1a456ebd8aca911a73fd4a5d"
           asset="TgWsProxy_linux_amd64"
           url="https://github.com/Flowseal/tg-ws-proxy/releases/download/$tag/$asset"
           dest="out/Release/TgWsProxy_linux"
-          echo "Downloading $url -> $dest"
           curl -fSL "$url" -o "$dest"
           echo "$sha256  $dest" | sha256sum -c -
           chmod +x "$dest"
-          ls -la "$dest"
 
       - name: Build and bundle HorusGram Rust visual engine
         if: success()
@@ -153,14 +193,12 @@ jobs:
         with:
           name: HorusGram-linux-x86_64
           path: ${{ env.PACKAGE_NAME }}.tar.xz
-          retention-days: 14
+          retention-days: 7
           if-no-files-found: error
 
       - name: Report build errors
         if: failure()
         run: |
-          # Workflow logs need a token to read back, annotations do not, so
-          # whatever went wrong is repeated here as annotations.
           log="$RUNNER_TEMP/build.log"
           if [ ! -f "$log" ]; then
             echo "::error::The build produced no log at all."

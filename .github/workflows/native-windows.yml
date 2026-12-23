@@ -36,6 +36,7 @@ jobs:
       - name: Check out source and submodules
         uses: actions/checkout@v7
         with:
+          fetch-depth: 1
           submodules: recursive
 
       - name: Apply HorusGram rounded buttons
@@ -212,6 +213,12 @@ jobs:
             !out/**/*.ilk
             !out/**/*.iobj
             !out/**/*.ipdb
+            !out/**/*.map
+            !out/**/*.exp
+            !out/Release/HoursGram.exe
+            !out/Release/TgWsProxy_windows.exe
+            !out/Release/horusgram_rs.dll
+            !out/Debug/HoursGram.exe
           key: ${{ runner.os }}-hoursgram-x64-msbuild-v6-${{ hashFiles('Telegram/build/prepare/prepare.py') }}-${{ env.BUILD_CONFIGURATION }}-${{ github.ref_name }}-${{ github.sha }}
           restore-keys: |
             ${{ runner.os }}-hoursgram-x64-msbuild-v6-${{ hashFiles('Telegram/build/prepare/prepare.py') }}-${{ env.BUILD_CONFIGURATION }}-${{ github.ref_name }}-
@@ -265,12 +272,12 @@ jobs:
       - name: Configure HorusGram
         shell: cmd
         working-directory: Telegram
-        run: configure.bat x64 -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON -D DESKTOP_APP_DISABLE_CRASH_REPORTS=ON -D TDESKTOP_API_ID=${{ secrets.TDESKTOP_API_ID || '2040' }} -D TDESKTOP_API_HASH=${{ secrets.TDESKTOP_API_HASH || 'b18441a1ff607e10a989891a5462e627' }} -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=
+        run: configure.bat x64 -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON -D DESKTOP_APP_DISABLE_CRASH_REPORTS=ON -D TDESKTOP_API_ID=${{ secrets.TDESKTOP_API_ID || '2040' }} -D TDESKTOP_API_HASH=${{ secrets.TDESKTOP_API_HASH || 'b18441a1ff607e10a989891a5462e627' }} -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT= -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF
 
       - name: Build HorusGram
         shell: cmd
         run: |
-          cmake --build out --config %BUILD_CONFIGURATION% --target Telegram --parallel 4 -- /m:4 /p:CL_MPCount=4 /p:UseMultiToolTask=true /p:EnforceProcessCountAcrossBuilds=true /p:MultiProcessorCompilation=true > "%RUNNER_TEMP%\build.log" 2>&1
+          cmake --build out --config %BUILD_CONFIGURATION% --target Telegram --parallel 4 -- /m:4 /p:CL_MPCount=4 /p:UseMultiToolTask=true /p:EnforceProcessCountAcrossBuilds=true /p:MultiProcessorCompilation=true /p:WholeProgramOptimization=false > "%RUNNER_TEMP%\build.log" 2>&1
           set BUILD_RESULT=%ERRORLEVEL%
           type "%RUNNER_TEMP%\build.log"
           exit /b %BUILD_RESULT%
@@ -390,6 +397,12 @@ jobs:
             !out/**/*.ilk
             !out/**/*.iobj
             !out/**/*.ipdb
+            !out/**/*.map
+            !out/**/*.exp
+            !out/Release/HoursGram.exe
+            !out/Release/TgWsProxy_windows.exe
+            !out/Release/horusgram_rs.dll
+            !out/Debug/HoursGram.exe
           key: ${{ runner.os }}-hoursgram-x64-msbuild-v6-${{ hashFiles('Telegram/build/prepare/prepare.py') }}-${{ env.BUILD_CONFIGURATION }}-${{ github.ref_name }}-${{ github.sha }}
 
       # The repository has 10 GB of cache in all. Build outputs of other
