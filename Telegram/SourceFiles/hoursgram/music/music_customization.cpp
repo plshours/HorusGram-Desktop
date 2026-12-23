@@ -576,7 +576,7 @@ void ShowPlayerSettingsBox(
 			Tr("Choose custom photo or video background...", "Выбрать фото или видео для фона..."),
 			[=] {
 				FileDialog::GetOpenPath(
-					fileParent,
+					fileParent.get(),
 					Tr("Choose player background", "Выберите фон плеера"),
 					MediaFilterAll(),
 					crl::guard(box, [=](FileDialog::OpenResult &&result) {
@@ -840,7 +840,7 @@ void ShowTrackCustomizeBox(
 			Tr("Set custom photo cover...", "Поставить свою фото-обложку..."),
 			[=] {
 				FileDialog::GetOpenPath(
-					fileParent,
+					fileParent.get(),
 					Tr("Choose cover image", "Выберите обложку трека"),
 					ImageFilterOnly(),
 					crl::guard(box, [=](FileDialog::OpenResult &&result) {
@@ -869,7 +869,7 @@ void ShowTrackCustomizeBox(
 			Tr("Set video / GIF instead of cover...", "Поставить видео / GIF вместо обложки..."),
 			[=] {
 				FileDialog::GetOpenPath(
-					fileParent,
+					fileParent.get(),
 					Tr("Choose video cover", "Выберите видео вместо обложки"),
 					VideoFilterOnly(),
 					crl::guard(box, [=](FileDialog::OpenResult &&result) {
@@ -940,7 +940,7 @@ void ShowTrackCustomizeBox(
 			Tr("Import lyrics from .lrc / .txt file...", "Загрузить текст из файла .lrc / .txt..."),
 			[=] {
 				FileDialog::GetOpenPath(
-					fileParent,
+					fileParent.get(),
 					tr::hoursgram_LyricsAttach(tr::now),
 					tr::hoursgram_LyricsFilter(tr::now),
 					crl::guard(box, [=](FileDialog::OpenResult &&result) {
