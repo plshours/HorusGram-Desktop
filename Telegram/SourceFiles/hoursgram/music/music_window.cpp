@@ -282,6 +282,26 @@ void PaintGlass(
 		float64 strength = 1.) {
 	auto hq = PainterHighQualityEnabler(p);
 	PaintFrost(p, rect, radius);
+	const auto w = int(std::ceil(rect.width()));
+	const auto h = int(std::ceil(rect.height()));
+	if (HoursGram::Rust::IsLoaded() && w > 2 && h > 2 && w <= 1600 && h <= 1200) {
+		const auto line = style::ConvertScaleExact(1.);
+		thread_local QImage glassBuf;
+		if (glassBuf.width() != w
+			|| glassBuf.height() != h
+			|| glassBuf.format() != QImage::Format_ARGB32_Premultiplied) {
+			glassBuf = QImage(w, h, QImage::Format_ARGB32_Premultiplied);
+		}
+		if (HoursGram::Rust::RenderGlassPanel(
+				glassBuf,
+				float(radius),
+				Tint().shown,
+				float(strength),
+				float(line))) {
+			p.drawImage(rect, glassBuf);
+			return;
+		}
+	}
 	p.setPen(Qt::NoPen);
 	p.setBrush(QColor(255, 255, 255, int(16 * strength)));
 	p.drawRoundedRect(rect, radius, radius);

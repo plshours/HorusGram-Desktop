@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #pragma once
 
+#include <QtCore/QString>
 #include <QtGui/QColor>
 #include <QtGui/QImage>
 
@@ -26,14 +27,41 @@ struct GiftOrbLayoutC {
 	double wobblePhase = 0.;
 };
 
+struct SpringStateC {
+	double pos = 0.;
+	double vel = 0.;
+	int32_t settled = 0;
+};
+
+struct GiftPhysicsStateC {
+	double dragX = 0.;
+	double dragY = 0.;
+	double velX = 0.;
+	double velY = 0.;
+	double hover = 0.;
+	double grab = 0.;
+};
+
 [[nodiscard]] bool IsLoaded();
 
 // Fast 3-pass sliding-window Gaussian-equivalent blur in Rust (zero per-frame allocs).
-// Returns true if processed by horusgram_rs, false if caller should fall back to C++.
 [[nodiscard]] bool BlurInPlace(QImage &image, int radius);
 
+// Fused saturation boost + fast blur for frosted glass media backdrops.
+[[nodiscard]] bool PrepareGlassBackdrop(
+	QImage &image,
+	float saturation,
+	int blurRadius);
+
+// Single-pass analytical SDF renderer for Graphite frosted-glass panels.
+[[nodiscard]] bool RenderGlassPanel(
+	QImage &targetArgb32Premul,
+	float radiusPx,
+	const QColor &tint,
+	float strength,
+	float borderPx);
+
 // Fast strided dominant cover accent extraction in Rust.
-// Returns std::nullopt only if horusgram_rs is not loaded (caller falls back to C++).
 [[nodiscard]] std::optional<QColor> ExtractCoverTint(const QImage &image);
 
 // 3D orbital gift layout & perspective projection in Rust.
@@ -66,5 +94,43 @@ struct GiftOrbLayoutC {
 	const QColor &coreColor,
 	const QColor &edgeColor,
 	bool hasGiftBg);
+
+// Smooth UI animation curves in Rust (0=Cubic, 1=Quint, 2=Back, 3=Sine, 4=Expo).
+[[nodiscard]] double Ease(int curveId, double t);
+
+// 1D damped spring integrator in Rust.
+[[nodiscard]] bool SpringStep(
+	double pos,
+	double vel,
+	double target,
+	double stiffness,
+	double damping,
+	double dt,
+	SpringStateC &out);
+
+// 2D spring + momentum + soft wall-bounce physics step for 3D profile gifts.
+[[nodiscard]] bool StepGiftPhysics(
+	GiftPhysicsStateC &state,
+	bool isHeld,
+	bool isHovered,
+	double dt,
+	double baseCx,
+	double baseCy,
+	double minX,
+	double maxX,
+	double minY,
+	double maxY);
+
+// Outgoing message deduplication guard (detects accidental <450ms double-send bounce).
+[[nodiscard]] bool CheckDuplicateSend(
+	uint64_t peerId,
+	const QString &text,
+	int64_t nowMs);
+
+// Sanitizes plain outgoing text (strips dangerous bidi-spoof/control chars; zero-copy when clean).
+bool SanitizeOutgoingText(QString &text);
+
+// Exact Telegram UTF-16 code-unit length counter.
+[[nodiscard]] int Utf16Len(const QString &text);
 
 } // namespace HoursGram::Rust

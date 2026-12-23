@@ -61,13 +61,14 @@ jobs:
       - name: Install build tools
         run: |
           brew update || true
-          brew install automake libtool cmake wget pkg-config gnu-tar ninja nasm meson
+          brew install automake libtool cmake wget pkg-config gnu-tar ninja nasm meson sccache
           if ! command -v pwsh >/dev/null 2>&1; then
             brew install --cask powershell
           fi
           xcodebuild -version
           cmake --version
           ninja --version
+          sccache --version || true
 
       - name: Check out source and submodules
         uses: actions/checkout@v7
@@ -177,8 +178,22 @@ jobs:
           path: ${{ env.LIBRARIES_DIR }}
           key: macos-15-hoursgram-libraries-v1-${{ steps.dependency-cache-key.outputs.libraries_hash }}
 
+      - name: Restore macOS sccache (Rust compiler cache)
+        id: macos-sccache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/sccache
+          key: macos-sccache-v1-${{ env.MAC_ARCH }}-${{ github.ref_name }}-${{ github.sha }}
+          restore-keys: |
+            macos-sccache-v1-${{ env.MAC_ARCH }}-${{ github.ref_name }}-
+            macos-sccache-v1-${{ env.MAC_ARCH }}-main-
+
       - name: Configure HorusGram for macOS
+        env:
+          SCCACHE_CACHE_SIZE: 2G
         run: |
+          export SCCACHE_DIR="$HOME/.cache/sccache"
+          mkdir -p "$SCCACHE_DIR"
           if [ "$MAC_ARCH" = "universal" ]; then
             OSX_ARCHS="x86_64;arm64"
             MAC_ARCH_FLAG=""
@@ -187,6 +202,10 @@ jobs:
             MAC_ARCH_FLAG="-DDESKTOP_APP_MAC_ARCH=$MAC_ARCH"
           fi
           chmod +x Telegram/configure.sh
+          LAUNCHER_FLAGS=""
+          if command -v sccache >/dev/null 2>&1; then
+            LAUNCHER_FLAGS="-DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache"
+          fi
           python3 Telegram/configure.py \
             -GNinja \
             -B "$PWD/out/Release" \
@@ -194,16 +213,29 @@ jobs:
             -DCMAKE_OSX_DEPLOYMENT_TARGET="$MACOSX_DEPLOYMENT_TARGET" \
             -DCMAKE_OSX_ARCHITECTURES="$OSX_ARCHS" \
             $MAC_ARCH_FLAG \
+            $LAUNCHER_FLAGS \
             -DDESKTOP_APP_DISABLE_AUTOUPDATE=ON \
             -DDESKTOP_APP_DISABLE_CRASH_REPORTS=ON \
             -DTDESKTOP_API_ID=${{ secrets.TDESKTOP_API_ID || '2040' }} \
             -DTDESKTOP_API_HASH=${{ secrets.TDESKTOP_API_HASH || 'b18441a1ff607e10a989891a5462e627' }}
 
       - name: Build HorusGram
+        env:
+          SCCACHE_CACHE_SIZE: 2G
         run: |
           set -o pipefail
+          export SCCACHE_DIR="$HOME/.cache/sccache"
           JOBS=$(sysctl -n hw.ncpu)
           cmake --build out/Release --target Telegram --parallel "$JOBS" 2>&1 | tee "$RUNNER_TEMP/build.log"
+          sccache --show-stats || true
+
+      - name: Save macOS sccache
+        if: always() && !cancelled()
+        uses: actions/cache/save@v6
+        continue-on-error: true
+        with:
+          path: ~/.cache/sccache
+          key: macos-sccache-v1-${{ env.MAC_ARCH }}-${{ github.ref_name }}-${{ github.sha }}
 
       - name: Report build errors
         if: failure()

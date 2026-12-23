@@ -71,14 +71,30 @@ jobs:
             --tag "$BUILD_IMAGE"
           df -h / /mnt
 
+      - name: Restore Linux ccache
+        id: linux-ccache
+        uses: actions/cache/restore@v6
+        with:
+          path: .ccache
+          key: linux-ccache-v1-${{ github.ref_name }}-${{ github.sha }}
+          restore-keys: |
+            linux-ccache-v1-${{ github.ref_name }}-
+            linux-ccache-v1-main-
+
       - name: Build HorusGram
         run: |
           set -o pipefail
+          mkdir -p "$PWD/.ccache"
           docker run --rm \
             -u "$(id -u)" \
             -v "$PWD:/usr/src/tdesktop" \
+            -v "$PWD/.ccache:/ccache" \
             -e CONFIG=Release \
             -e KEEP_GOING=1 \
+            -e CCACHE_DIR=/ccache \
+            -e CCACHE_MAXSIZE=1800M \
+            -e CCACHE_COMPRESS=1 \
+            -e CCACHE_SLOPPINESS=pch_defines,time_macros,include_file_mtime,include_file_ctime \
             "$BUILD_IMAGE" \
             /usr/src/tdesktop/Telegram/build/docker/centos_env/build.sh \
             -D CMAKE_CONFIGURATION_TYPES=Release \
@@ -87,7 +103,16 @@ jobs:
             -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON \
             -D DESKTOP_APP_DISABLE_CRASH_REPORTS=ON \
             2>&1 | tee "$RUNNER_TEMP/build.log"
+          docker run --rm -u "$(id -u)" -v "$PWD/.ccache:/ccache" -e CCACHE_DIR=/ccache "$BUILD_IMAGE" ccache -s || true
           df -h / /mnt
+
+      - name: Save Linux ccache
+        if: always() && !cancelled()
+        uses: actions/cache/save@v6
+        continue-on-error: true
+        with:
+          path: .ccache
+          key: linux-ccache-v1-${{ github.ref_name }}-${{ github.sha }}
 
       - name: Download tg-ws-proxy
         if: success()

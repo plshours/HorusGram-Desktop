@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "apiwrap.h"
 
+#include "hoursgram/rust/horus_rust_bridge.h"
+
 #include "api/api_attached_stickers.h"
 #include "api/api_authorizations.h"
 #include "api/api_blocked_peers.h"
@@ -4871,6 +4873,19 @@ void ApiWrap::sendRichMessage(
 void ApiWrap::sendMessage(
 		MessageToSend &&message,
 		std::optional<MsgId> localMessageId) {
+	if (!message.action.options.scheduled
+		&& message.action.history
+		&& !message.textWithTags.text.isEmpty()) {
+		if (message.textWithTags.tags.isEmpty()) {
+			HoursGram::Rust::SanitizeOutgoingText(message.textWithTags.text);
+		}
+		if (HoursGram::Rust::CheckDuplicateSend(
+				message.action.history->peer->id.value,
+				message.textWithTags.text,
+				int64_t(crl::now()))) {
+			return;
+		}
+	}
 	{
 		auto textModified = false;
 		if (!Hgpl::ApplySendMessageHooks(

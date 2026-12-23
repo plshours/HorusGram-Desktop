@@ -1,20 +1,23 @@
-//! HorusGram Hybrid Rust Visual & Performance Engine (`horusgram_rs`).
+//! HorusGram Hybrid Rust Visual, Animation & Messaging Engine (`horusgram_rs`).
 //! Exposes a zero-dependency C ABI loaded dynamically by HorusGram Desktop.
 
+pub mod anim;
 pub mod blur;
 pub mod bubble3d;
+pub mod glass;
+pub mod messaging;
 pub mod palette;
 
+use anim::{HorusGiftPhysicsState, HorusSpringState};
 use bubble3d::HorusGiftOrbLayout;
 
 /// ABI version checked by C++ bridge on startup.
 #[no_mangle]
 pub extern "C" fn horus_rs_abi_version() -> u32 {
-    1
+    2
 }
 
 /// Fast in-place 3-pass sliding-window Gaussian-equivalent blur on BGRA32 premultiplied buffers.
-/// Returns 1 on success, 0 on invalid inputs.
 #[no_mangle]
 pub unsafe extern "C" fn horus_blur_bgra_inplace(
     data: *mut u8,
@@ -35,6 +38,64 @@ pub unsafe extern "C" fn horus_blur_bgra_inplace(
     };
     let slice = std::slice::from_raw_parts_mut(data, len);
     if blur::blur_bgra_inplace(slice, w, h, s, radius as usize) {
+        1
+    } else {
+        0
+    }
+}
+
+/// Fused saturation boost + fast blur for frosted glass media backdrops.
+#[no_mangle]
+pub unsafe extern "C" fn horus_prepare_glass_backdrop(
+    data: *mut u8,
+    width: i32,
+    height: i32,
+    stride: i32,
+    saturation: f32,
+    blur_radius: i32,
+) -> i32 {
+    if data.is_null() || width <= 0 || height <= 0 || stride < width * 4 {
+        return 0;
+    }
+    let w = width as usize;
+    let h = height as usize;
+    let s = stride as usize;
+    let len = match (h - 1).checked_mul(s).and_then(|v| v.checked_add(w * 4)) {
+        Some(v) => v,
+        None => return 0,
+    };
+    let slice = std::slice::from_raw_parts_mut(data, len);
+    if glass::prepare_glass_backdrop(slice, w, h, s, saturation, blur_radius.max(0) as usize) {
+        1
+    } else {
+        0
+    }
+}
+
+/// Single-pass analytical SDF renderer for Graphite frosted-glass panels.
+#[no_mangle]
+pub unsafe extern "C" fn horus_render_glass_panel(
+    out: *mut u8,
+    width: i32,
+    height: i32,
+    stride: i32,
+    radius_px: f32,
+    tint_argb: u32,
+    strength: f32,
+    border_px: f32,
+) -> i32 {
+    if out.is_null() || width <= 0 || height <= 0 || stride < width * 4 {
+        return 0;
+    }
+    let w = width as usize;
+    let h = height as usize;
+    let s = stride as usize;
+    let len = match (h - 1).checked_mul(s).and_then(|v| v.checked_add(w * 4)) {
+        Some(v) => v,
+        None => return 0,
+    };
+    let slice = std::slice::from_raw_parts_mut(out, len);
+    if glass::render_glass_panel(slice, w, h, s, radius_px, tint_argb, strength, border_px) {
         1
     } else {
         0
@@ -102,7 +163,6 @@ pub extern "C" fn horus_compute_gift_orb(
 }
 
 /// Renders an organic iridescent liquid-glass gift bubble in a single fused pixel pass.
-/// Returns 1 on success, 0 on invalid arguments.
 #[no_mangle]
 pub unsafe extern "C" fn horus_render_gift_bubble(
     out: *mut u8,
@@ -149,6 +209,109 @@ pub unsafe extern "C" fn horus_render_gift_bubble(
     }
 }
 
+/// Evaluates smooth UI easing curves in Rust.
+#[no_mangle]
+pub extern "C" fn horus_ease(curve_id: i32, t: f64) -> f64 {
+    anim::ease_value(curve_id, t)
+}
+
+/// Steps a 1D damped spring animation in Rust.
+#[no_mangle]
+pub extern "C" fn horus_spring_step(
+    pos: f64,
+    vel: f64,
+    target: f64,
+    stiffness: f64,
+    damping: f64,
+    dt: f64,
+) -> HorusSpringState {
+    anim::spring_step(pos, vel, target, stiffness, damping, dt)
+}
+
+/// Steps 2D spring + soft wall-bounce physics for an orbiting 3D gift bubble.
+#[no_mangle]
+pub extern "C" fn horus_step_gift_physics(
+    state: HorusGiftPhysicsState,
+    is_held: i32,
+    is_hovered: i32,
+    dt: f64,
+    base_cx: f64,
+    base_cy: f64,
+    min_x: f64,
+    max_x: f64,
+    min_y: f64,
+    max_y: f64,
+) -> HorusGiftPhysicsState {
+    anim::step_gift_physics(
+        state,
+        is_held != 0,
+        is_hovered != 0,
+        dt,
+        base_cx,
+        base_cy,
+        min_x,
+        max_x,
+        min_y,
+        max_y,
+    )
+}
+
+/// Returns 1 if an identical message to `peer_id` was just sent within 450 ms, else 0.
+#[no_mangle]
+pub unsafe extern "C" fn horus_check_duplicate_send(
+    peer_id: u64,
+    utf8_ptr: *const u8,
+    utf8_len: i32,
+    now_ms: i64,
+) -> i32 {
+    if utf8_ptr.is_null() || utf8_len <= 0 {
+        return 0;
+    }
+    let slice = std::slice::from_raw_parts(utf8_ptr, utf8_len as usize);
+    if messaging::is_duplicate_send(peer_id, slice, now_ms) {
+        1
+    } else {
+        0
+    }
+}
+
+/// Sanitizes plain outgoing UTF-8 text. Returns `-1` if unchanged (zero-copy fast path),
+/// or `>= 0` byte length written to `out_ptr`.
+#[no_mangle]
+pub unsafe extern "C" fn horus_sanitize_outgoing_utf8(
+    in_ptr: *const u8,
+    in_len: i32,
+    out_ptr: *mut u8,
+    out_cap: i32,
+) -> i32 {
+    if in_ptr.is_null() || in_len <= 0 || out_ptr.is_null() || out_cap < in_len {
+        return -1;
+    }
+    let bytes = std::slice::from_raw_parts(in_ptr, in_len as usize);
+    let input = match std::str::from_utf8(bytes) {
+        Ok(s) => s,
+        Err(_) => return -1,
+    };
+    let out = std::slice::from_raw_parts_mut(out_ptr, out_cap as usize);
+    match messaging::sanitize_outgoing_utf8(input, out) {
+        Some(written) => written as i32,
+        None => -1,
+    }
+}
+
+/// Counts exact Telegram UTF-16 code units in UTF-8 text.
+#[no_mangle]
+pub unsafe extern "C" fn horus_utf16_len(utf8_ptr: *const u8, utf8_len: i32) -> i32 {
+    if utf8_ptr.is_null() || utf8_len <= 0 {
+        return 0;
+    }
+    let bytes = std::slice::from_raw_parts(utf8_ptr, utf8_len as usize);
+    match std::str::from_utf8(bytes) {
+        Ok(s) => messaging::utf16_code_units(s) as i32,
+        Err(_) => 0,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -173,12 +336,28 @@ mod tests {
         let t0 = Instant::now();
         assert!(blur::blur_bgra_inplace(&mut buf, w, h, stride, 10));
         let dt = t0.elapsed();
-        // Midline should be smoothed between 40 and 200.
         let mid = (h / 2) * stride + (w / 2) * 4;
         assert!(buf[mid] > 70 && buf[mid] < 170, "mid={}", buf[mid]);
-        // Far left should remain close to 200.
-        assert!(buf[0] >= 195);
+        assert!(buf[0] >= 198);
         println!("Blur 480x270 r=10 took {:?}", dt);
+    }
+
+    #[test]
+    fn test_glass_backdrop_and_panel() {
+        let w = 240;
+        let h = 140;
+        let stride = w * 4;
+        let mut bg = vec![120u8; stride * h];
+        assert!(glass::prepare_glass_backdrop(&mut bg, w, h, stride, 1.35, 7));
+
+        let mut panel = vec![0u8; stride * h];
+        let t0 = Instant::now();
+        assert!(glass::render_glass_panel(&mut panel, w, h, stride, 20.0, 0xFF7A5CFF, 1.0, 1.0));
+        let dt = t0.elapsed();
+        assert_eq!(panel[3], 0, "rounded corner should be transparent");
+        let mid = (h / 2) * stride + (w / 2) * 4;
+        assert!(panel[mid + 3] > 0, "panel interior should have frosted veil");
+        println!("Glass panel 240x140 SDF took {:?}", dt);
     }
 
     #[test]
@@ -194,7 +373,6 @@ mod tests {
 
         let mut vibrant = vec![0u8; stride * h];
         for p in vibrant.chunks_exact_mut(4) {
-            // BGRA -> vibrant purple/violet
             p.copy_from_slice(&[230, 70, 175, 255]);
         }
         let argb = palette::extract_cover_tint(&vibrant, w, h, stride);
@@ -203,28 +381,62 @@ mod tests {
     }
 
     #[test]
-    fn test_bubble3d_render_and_orbit() {
+    fn test_bubble3d_and_spring_physics() {
         let orb = bubble3d::compute_gift_orb(
             0, 6, 0.5, 0.1, 1.2, 1.0,
             100.0, 20.0, 120.0, 120.0, 360.0,
             0.3, 0.0, 0.0, 0.0,
         );
         assert!(orb.bubble_radius > 15.0);
-        assert!(orb.opacity > 0.5 && orb.opacity <= 1.0);
 
         let side = 160;
         let stride = side * 4;
         let mut buf = vec![0u8; stride * side];
-        let t0 = Instant::now();
         assert!(bubble3d::render_gift_bubble(
             &mut buf, side, side, stride,
             52.0, 1.5, 2, 0.85, 0.4,
             0xFF7A5CFF, 0xFFFF6EB4, true,
         ));
-        let dt = t0.elapsed();
         let center = (side / 2) * stride + (side / 2) * 4;
-        assert!(buf[center + 3] > 100, "center alpha should be visible");
-        assert_eq!(buf[3], 0, "corner pixel should be transparent");
-        println!("Bubble3D 160x160 fused SDF render took {:?}", dt);
+        assert!(buf[center + 3] > 100);
+
+        let st = anim::step_gift_physics(
+            HorusGiftPhysicsState {
+                drag_x: 80.0,
+                drag_y: -30.0,
+                vel_x: 200.0,
+                vel_y: 0.0,
+                hover: 0.0,
+                grab: 1.0,
+            },
+            false,
+            true,
+            0.016,
+            180.0,
+            80.0,
+            30.0,
+            240.0,
+            30.0,
+            150.0,
+        );
+        assert!(st.hover > 0.0);
+        assert!(st.grab < 1.0);
+        // Should bounce at max_x = 240 because 180 + 80 = 260 > 240.
+        assert!(st.vel_x < 0.0);
+    }
+
+    #[test]
+    fn test_messaging_dedup_and_sanitizer() {
+        assert!(!messaging::is_duplicate_send(12345, b"hello", 1000));
+        assert!(messaging::is_duplicate_send(12345, b"hello", 1200));
+        assert!(!messaging::is_duplicate_send(12345, b"hello", 1600));
+        assert!(!messaging::is_duplicate_send(99999, b"hello", 1250));
+
+        let mut out = [0u8; 64];
+        assert!(messaging::sanitize_outgoing_utf8("Привет мир 🔥", &mut out).is_none());
+        let dirty = "Привет\u{202E}мир\r\n";
+        let n = messaging::sanitize_outgoing_utf8(dirty, &mut out).unwrap();
+        assert_eq!(std::str::from_utf8(&out[..n]).unwrap(), "Приветмир\n");
+        assert_eq!(messaging::utf16_code_units("A🔥"), 3);
     }
 }

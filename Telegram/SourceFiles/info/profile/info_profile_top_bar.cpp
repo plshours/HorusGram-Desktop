@@ -54,6 +54,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "editor/photo_editor_layer_widget.h"
 #include "history/history.h"
 #include "hoursgram/customization/profile_gifts_3d.h"
+#include "hoursgram/rust/horus_rust_bridge.h"
 #include "hoursgram/market/local_gifts.h"
 
 #include <QtGui/QGuiApplication>
@@ -4535,6 +4536,54 @@ void TopBar::stepGifts3dAnimation(crl::time now) {
 			&& gift.button->isOver();
 		if (over) {
 			anyHovered = true;
+		}
+		if (HoursGram::Rust::IsLoaded()) {
+			const auto baseOrb = HoursGram::Customization::ComputeGiftOrbLayout(
+				i,
+				count,
+				_gifts3dOrbitAngle,
+				_gifts3dPitch,
+				_gifts3dWobbleTime,
+				progressCurrent,
+				userpicRect,
+				width(),
+				gift.hoverAmount,
+				QPointF(),
+				gift.grabStrength);
+			const auto r = baseOrb.bubbleRadius;
+			const auto minX = r + 4.;
+			const auto maxX = std::max(minX, float64(width()) - r - 4.);
+			const auto minY = r + 4.;
+			const auto maxY = std::max(
+				minY,
+				_title
+					? float64(_title->y() - r * 0.4)
+					: float64(height() - r));
+			HoursGram::Rust::GiftPhysicsStateC phys{
+				.dragX = gift.dragOffset.x(),
+				.dragY = gift.dragOffset.y(),
+				.velX = gift.dragVelocity.x(),
+				.velY = gift.dragVelocity.y(),
+				.hover = gift.hoverAmount,
+				.grab = gift.grabStrength,
+			};
+			if (HoursGram::Rust::StepGiftPhysics(
+					phys,
+					isHeld,
+					over,
+					dt,
+					baseOrb.center.x(),
+					baseOrb.center.y(),
+					minX,
+					maxX,
+					minY,
+					maxY)) {
+				gift.dragOffset = QPointF(phys.dragX, phys.dragY);
+				gift.dragVelocity = QPointF(phys.velX, phys.velY);
+				gift.hoverAmount = phys.hover;
+				gift.grabStrength = phys.grab;
+				continue;
+			}
 		}
 		const auto target = over ? 1. : 0.;
 		const auto step = dt * 9.0;

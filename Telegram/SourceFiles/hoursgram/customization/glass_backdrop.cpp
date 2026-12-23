@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "hoursgram/customization/glass_backdrop.h"
 
+#include "hoursgram/rust/horus_rust_bridge.h"
 #include "ui/image/image_prepare.h"
 #include "ui/ui_utility.h"
 #include "ui/widgets/buttons.h"
@@ -188,6 +189,12 @@ void Saturate(QImage &image) {
 		Qt::SmoothTransformation
 	).convertToFormat(QImage::Format_ARGB32_Premultiplied);
 	small.setDevicePixelRatio(1.);
+	if (HoursGram::Rust::PrepareGlassBackdrop(
+			small,
+			float(kSaturation),
+			kBlurRadius)) {
+		return small;
+	}
 	Saturate(small);
 	return Images::BlurLargeImage(std::move(small), kBlurRadius);
 }

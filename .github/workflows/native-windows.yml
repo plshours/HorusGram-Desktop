@@ -270,7 +270,7 @@ jobs:
       - name: Build HorusGram
         shell: cmd
         run: |
-          cmake --build out --config %BUILD_CONFIGURATION% --target Telegram --parallel 2 -- /p:CL_MPCount=4 > "%RUNNER_TEMP%\build.log" 2>&1
+          cmake --build out --config %BUILD_CONFIGURATION% --target Telegram --parallel 4 -- /m:4 /p:CL_MPCount=4 /p:UseMultiToolTask=true /p:EnforceProcessCountAcrossBuilds=true /p:MultiProcessorCompilation=true > "%RUNNER_TEMP%\build.log" 2>&1
           set BUILD_RESULT=%ERRORLEVEL%
           type "%RUNNER_TEMP%\build.log"
           exit /b %BUILD_RESULT%
