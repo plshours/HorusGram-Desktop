@@ -1564,6 +1564,8 @@ PRIVATE
     hoursgram/market/nft_floor.h
     hoursgram/music/music_common.cpp
     hoursgram/music/music_common.h
+    hoursgram/music/music_customization.cpp
+    hoursgram/music/music_customization.h
     hoursgram/music/music_dialogs.cpp
     hoursgram/music/music_dialogs.h
     hoursgram/music/music_equalizer.cpp

@@ -24,6 +24,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_session.h"
 #include "history/history_item.h"
 #include "hoursgram/music/music_common.h"
+#include "hoursgram/music/music_customization.h"
 #include "hoursgram/music/music_lyrics_loader.h"
 #include "hoursgram/music/music_lyrics_online.h"
 #include "hoursgram/music/music_equalizer.h"
@@ -77,6 +78,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtCore/QLocale>
 #include <QtCore/QPointer>
 #include <QtGui/QCursor>
+#include <QtGui/QFontMetrics>
 #include <QtGui/QLinearGradient>
 #include <QtGui/QPainterPath>
 #include <QtGui/QScreen>
@@ -533,7 +535,7 @@ void PaintEqualizer(
 // list does not scale images on every repaint.
 class Artwork final : public base::has_weak_ptr {
 public:
-	explicit Artwork(Fn<void()> repaint);
+	explicit Artwork(Fn<void()> repaint, bool animateVideo = false);
 
 	void setTrack(const QueueTrack &track);
 	void clear();
@@ -548,28 +550,55 @@ public:
 		QColor fallbackBg);
 
 private:
+	void applyTrack();
+	void applyCustomCover(const QString &path, bool isVideo);
+	void clearCustomCover();
 	void setDocument(not_null<DocumentData*> document, FullMsgId origin);
 	void setUrl(const QString &url);
 	void prepareThumbnail();
 	void setOriginal(QImage image, bool blurred);
 
 	Fn<void()> _repaint;
+	bool _animateVideo = false;
+	QueueTrack _track;
+	bool _hasTrack = false;
 	std::shared_ptr<Data::DocumentMedia> _media;
 	DocumentData *_document = nullptr;
 	QString _url;
+	QString _customPath;
+	std::unique_ptr<HoursGram::Customization::MediaLoop> _customMedia;
+	rpl::lifetime _customUpdates;
 	QImage _original;
 	bool _blurred = false;
 	QPixmap _cache;
 	QSize _cacheSize;
 	int _cacheRadius = -1;
 	rpl::lifetime _downloading;
+	rpl::lifetime _customWatch;
 
 };
 
-Artwork::Artwork(Fn<void()> repaint) : _repaint(std::move(repaint)) {
+Artwork::Artwork(Fn<void()> repaint, bool animateVideo)
+: _repaint(std::move(repaint))
+, _animateVideo(animateVideo) {
+	PlayerCustomization::Instance().changes(
+	) | rpl::on_next([=] {
+		if (_hasTrack) {
+			applyTrack();
+		}
+	}, _customWatch);
+}
+
+void Artwork::clearCustomCover() {
+	_customUpdates.destroy();
+	_customMedia = nullptr;
+	_customPath = QString();
 }
 
 void Artwork::clear() {
+	_hasTrack = false;
+	_track = QueueTrack();
+	clearCustomCover();
 	_media = nullptr;
 	_document = nullptr;
 	_url = QString();
@@ -578,17 +607,94 @@ void Artwork::clear() {
 }
 
 void Artwork::setTrack(const QueueTrack &track) {
-	if (const auto document = track.audio.audio()) {
+	_track = track;
+	_hasTrack = true;
+	applyTrack();
+}
+
+void Artwork::applyCustomCover(const QString &path, bool isVideo) {
+	if (_customPath == path && (_customMedia || !_original.isNull())) {
+		return;
+	}
+	clearCustomCover();
+	_media = nullptr;
+	_document = nullptr;
+	_url = QString();
+	_downloading.destroy();
+	_customPath = path;
+
+	if (!isVideo) {
+		auto img = QImage(path);
+		if (!img.isNull()) {
+			setOriginal(std::move(img), false);
+			return;
+		}
+	}
+	auto loop = std::make_unique<HoursGram::Customization::MediaLoop>(path);
+	if (!loop->valid()) {
+		return;
+	}
+	_customMedia = std::move(loop);
+	_customMedia->updates() | rpl::on_next([=] {
+		if (!_customMedia) {
+			return;
+		}
+		if (!_animateVideo && !_customMedia->frame().isNull()) {
+			auto snap = _customMedia->frame();
+			_customUpdates.destroy();
+			_customMedia = nullptr;
+			setOriginal(std::move(snap), false);
+			return;
+		}
+		if (_repaint) {
+			_repaint();
+		}
+	}, _customUpdates);
+	if (!_customMedia->frame().isNull()) {
+		if (!_animateVideo) {
+			auto snap = _customMedia->frame();
+			_customUpdates.destroy();
+			_customMedia = nullptr;
+			setOriginal(std::move(snap), false);
+		} else if (_repaint) {
+			_repaint();
+		}
+	}
+}
+
+void Artwork::applyTrack() {
+	const auto custom = PlayerCustomization::Instance().trackCustom(_track);
+	if (!custom.coverPath.isEmpty()) {
+		applyCustomCover(custom.coverPath, custom.coverIsVideo);
+		return;
+	}
+	if (!_customPath.isEmpty()) {
+		clearCustomCover();
+		_media = nullptr;
+		_document = nullptr;
+		_url = QString();
+		_downloading.destroy();
+		setOriginal(QImage(), false);
+	}
+	if (const auto document = _track.audio.audio()) {
 		if (_document != document) {
-			clear();
-			setDocument(document, track.audio.contextId());
+			_media = nullptr;
+			_document = nullptr;
+			_url = QString();
+			_downloading.destroy();
+			setOriginal(QImage(), false);
+			setDocument(document, _track.audio.contextId());
 		}
-		if (_original.isNull() && !track.chart.artworkUrl.isEmpty()) {
-			setUrl(track.chart.artworkUrl);
+		if (_original.isNull() && !_track.chart.artworkUrl.isEmpty()) {
+			setUrl(_track.chart.artworkUrl);
 		}
-	} else if (_url != track.chart.artworkUrl || _document) {
-		clear();
-		setUrl(track.chart.artworkUrl);
+	} else if (_url != _track.chart.artworkUrl || _document) {
+		_media = nullptr;
+		_document = nullptr;
+		_url = QString();
+		_downloading.destroy();
+		setOriginal(QImage(), false);
+		setUrl(_track.chart.artworkUrl);
 	}
 }
 
@@ -623,14 +729,14 @@ void Artwork::setUrl(const QString &url) {
 		return;
 	}
 	LoadArtwork(url, crl::guard(this, [=](QImage image) {
-		if (_url == url && (_original.isNull() || _blurred)) {
+		if (_url == url && _customPath.isEmpty() && (_original.isNull() || _blurred)) {
 			setOriginal(std::move(image), false);
 		}
 	}));
 }
 
 void Artwork::prepareThumbnail() {
-	if (!_media) {
+	if (!_media || !_customPath.isEmpty()) {
 		return;
 	}
 	const auto full = _media->thumbnail();
@@ -652,10 +758,14 @@ void Artwork::setOriginal(QImage image, bool blurred) {
 }
 
 bool Artwork::hasImage() const {
-	return !_original.isNull();
+	return (_customMedia && !_customMedia->frame().isNull())
+		|| !_original.isNull();
 }
 
 QImage Artwork::original() const {
+	if (_customMedia && !_customMedia->frame().isNull()) {
+		return _customMedia->frame();
+	}
 	return _original;
 }
 
@@ -667,7 +777,33 @@ void Artwork::paint(
 		QColor fallbackBg) {
 	if (rect.isEmpty()) {
 		return;
-	} else if (_original.isNull()) {
+	}
+	if (_customMedia && !_customMedia->frame().isNull()) {
+		const auto &frame = _customMedia->frame();
+		p.save();
+		auto hq = PainterHighQualityEnabler(p);
+		auto clipPath = QPainterPath();
+		clipPath.addRoundedRect(QRectF(rect), radius, radius);
+		p.setClipPath(clipPath);
+		const auto fw = float64(frame.width());
+		const auto fh = float64(frame.height());
+		const auto rw = float64(rect.width());
+		const auto rh = float64(rect.height());
+		if (fw > 0. && fh > 0.) {
+			const auto scale = std::max(rw / fw, rh / fh);
+			const auto dw = fw * scale;
+			const auto dh = fh * scale;
+			const auto target = QRectF(
+				rect.x() + (rw - dw) * 0.5,
+				rect.y() + (rh - dh) * 0.5,
+				dw,
+				dh);
+			p.drawImage(target, frame);
+		}
+		p.restore();
+		return;
+	}
+	if (_original.isNull()) {
 		auto hq = PainterHighQualityEnabler(p);
 		p.setPen(Qt::NoPen);
 		p.setBrush(fallbackBg);
@@ -1804,16 +1940,21 @@ protected:
 
 private:
 	struct Line {
-		Ui::Text::String text;
-		Ui::Text::String translation;
+		QString text;
+		QString translation;
 		crl::time at = -1;
 		int index = 0;
 		int top = 0;
 		int height = 0;
 		int textHeight = 0;
+		int translationHeight = 0;
+		bool singleLine = true;
 		bool background = false;
 	};
 
+	[[nodiscard]] QFont lineFont() const;
+	[[nodiscard]] QFont translationFont() const;
+	[[nodiscard]] int lineAlignFlag() const;
 	void relayout();
 	void validateLayout();
 	void estimateTimings();
@@ -1827,12 +1968,15 @@ private:
 	Lyrics _source;
 	crl::time _position = 0;
 	crl::time _duration = 0;
-	Ui::Text::String _placeholder;
+	QString _placeholder;
 	Ui::Animations::Simple _scroll;
 	Ui::Animations::Simple _activeChange;
 	Fn<void(crl::time)> _seek;
 	crl::time _manualUntil = 0;
 	QSize _layoutSize;
+	int _layoutFontSize = 0;
+	int _layoutLineGap = 0;
+	bool _layoutCentered = false;
 	int _contentHeight = 0;
 	int _scrollTop = 0;
 	int _active = -1;
@@ -1842,13 +1986,39 @@ private:
 
 LyricsView::LyricsView(QWidget *parent) : RpWidget(parent) {
 	setMouseTracking(true);
+	PlayerCustomization::Instance().changes(
+	) | rpl::on_next([=] {
+		_layoutSize = QSize();
+		relayout();
+		update();
+	}, lifetime());
+}
+
+QFont LyricsView::lineFont() const {
+	auto font = st::hoursgramMusicLyricsActive.font->f;
+	const auto px = PlayerCustomization::Instance().settings().lyricsFontSize;
+	font.setPixelSize(style::ConvertScale(std::clamp(px, 16, 30)));
+	font.setWeight(QFont::DemiBold);
+	return font;
+}
+
+QFont LyricsView::translationFont() const {
+	auto font = st::hoursgramMusicLyricsTranslation.font->f;
+	const auto px = std::max(
+		12,
+		PlayerCustomization::Instance().settings().lyricsFontSize - 6);
+	font.setPixelSize(style::ConvertScale(px));
+	return font;
+}
+
+int LyricsView::lineAlignFlag() const {
+	return PlayerCustomization::Instance().settings().lyricsCentered
+		? Qt::AlignHCenter
+		: Qt::AlignLeft;
 }
 
 void LyricsView::setPlaceholder(const QString &text) {
-	_placeholder.setText(
-		st::hoursgramLyricsInactive,
-		text,
-		Ui::NameTextOptions());
+	_placeholder = text;
 	update();
 }
 
@@ -1865,16 +2035,8 @@ void LyricsView::setLyrics(Lyrics lyrics) {
 		entry.at = line.at;
 		entry.index = index++;
 		entry.background = line.background();
-		entry.text.setText(
-			st::hoursgramMusicLyricsActive,
-			line.text,
-			Ui::NameTextOptions());
-		if (!line.translation.isEmpty()) {
-			entry.translation.setText(
-				st::hoursgramMusicLyricsTranslation,
-				line.translation,
-				Ui::NameTextOptions());
-		}
+		entry.text = line.text;
+		entry.translation = line.translation;
 		_lines.push_back(std::move(entry));
 	}
 	_source = std::move(lyrics);
@@ -1933,12 +2095,14 @@ void LyricsView::resizeEvent(QResizeEvent *e) {
 	relayout();
 }
 
-// Line tops and heights are only valid for the size they were counted for.
-// A wrapped line drawn with another width than it was measured with takes
-// more rows than were reserved for it and runs into the next line, so every
-// user of the layout checks the size first.
+// Line tops and heights are measured with exact QFontMetrics word-wrap
+// bounding boxes (with safety padding) so wrapped lines can never overlap.
 void LyricsView::validateLayout() {
-	if (_layoutSize != size()) {
+	const auto s = PlayerCustomization::Instance().settings();
+	if (_layoutSize != size()
+		|| _layoutFontSize != s.lyricsFontSize
+		|| _layoutLineGap != s.lyricsLineGap
+		|| _layoutCentered != s.lyricsCentered) {
 		relayout();
 	}
 }
@@ -1946,24 +2110,53 @@ void LyricsView::validateLayout() {
 void LyricsView::relayout() {
 	const auto padding = st::hoursgramMusicLyricsPadding;
 	const auto inner = width() - padding.left() - padding.right();
-	const auto available = std::min(inner, 620);
+	const auto available = std::min(inner, 640);
 	if (available <= 0) {
 		_layoutSize = QSize();
 		return;
 	}
+	const auto s = PlayerCustomization::Instance().settings();
 	_layoutSize = size();
+	_layoutFontSize = s.lyricsFontSize;
+	_layoutLineGap = s.lyricsLineGap;
+	_layoutCentered = s.lyricsCentered;
+
+	const auto font = lineFont();
+	const auto fm = QFontMetrics(font);
+	const auto transFont = translationFont();
+	const auto tfm = QFontMetrics(transFont);
+	const auto wrapFlags = lineAlignFlag()
+		| Qt::AlignTop
+		| Qt::TextWordWrap
+		| Qt::TextWrapAnywhere;
+	const auto lineGap = style::ConvertScale(std::clamp(s.lyricsLineGap, 10, 36));
+	const auto transSkip = st::hoursgramMusicLyricsTranslationSkip + 2;
+
 	auto top = std::max(padding.top(), height() / 3);
 	for (auto &line : _lines) {
 		line.top = top;
-		line.textHeight = line.text.isEmpty()
-			? st::hoursgramMusicLyricsActive.font->height
-			: line.text.countHeight(available);
-		line.height = line.textHeight;
-		if (!line.translation.isEmpty()) {
-			line.height += st::hoursgramMusicLyricsTranslationSkip
-				+ line.translation.countHeight(available);
+		if (line.text.trimmed().isEmpty()) {
+			line.textHeight = std::max(14, fm.height() / 2);
+			line.singleLine = true;
+		} else {
+			const auto br = fm.boundingRect(
+				QRect(0, 0, available, 1000000),
+				wrapFlags,
+				line.text);
+			line.textHeight = std::max(fm.height(), br.height()) + 6;
+			line.singleLine = (br.height() <= fm.height() + fm.leading() + 4);
 		}
-		top += line.height + st::hoursgramMusicLyricsLineSkip;
+		line.height = line.textHeight;
+		line.translationHeight = 0;
+		if (!line.translation.trimmed().isEmpty()) {
+			const auto tbr = tfm.boundingRect(
+				QRect(0, 0, available, 1000000),
+				wrapFlags,
+				line.translation);
+			line.translationHeight = std::max(tfm.height(), tbr.height()) + 4;
+			line.height += transSkip + line.translationHeight;
+		}
+		top += line.height + lineGap;
 	}
 	_contentHeight = top + std::max(padding.bottom(), height() / 2);
 
@@ -2083,24 +2276,30 @@ void LyricsView::paintEvent(QPaintEvent *e) {
 	auto p = Painter(this);
 	const auto padding = st::hoursgramMusicLyricsPadding;
 	const auto inner = width() - padding.left() - padding.right();
-	const auto available = std::min(inner, 620);
+	const auto available = std::min(inner, 640);
 	if (available <= 0) {
 		return;
 	}
 	const auto textLeft = padding.left() + std::max((inner - available) / 2, 0);
+	const auto alignFlag = lineAlignFlag();
+	const auto wrapFlags = alignFlag
+		| Qt::AlignTop
+		| Qt::TextWordWrap
+		| Qt::TextWrapAnywhere;
 	if (_lines.empty()) {
-		const auto textHeight = _placeholder.countHeight(available);
+		p.setFont(st::hoursgramLyricsInactive.font);
 		p.setPen(st::windowSubTextFg);
-		_placeholder.drawLeft(
-			p,
-			textLeft,
-			(height() - textHeight) / 2,
-			available,
-			width(),
-			style::al_top);
+		p.drawText(
+			QRect(textLeft, 0, available, height()),
+			Qt::AlignCenter | Qt::TextWordWrap,
+			_placeholder);
 		return;
 	}
 	validateLayout();
+	const auto font = lineFont();
+	const auto fm = QFontMetrics(font);
+	const auto transFont = translationFont();
+	const auto transSkip = st::hoursgramMusicLyricsTranslationSkip + 2;
 	const auto shift = currentScrollTop();
 	const auto change = _activeChange.value(1.);
 	const auto clip = e->rect();
@@ -2112,7 +2311,7 @@ void LyricsView::paintEvent(QPaintEvent *e) {
 			continue;
 		} else if (top > bottom) {
 			break;
-		} else if (line.text.isEmpty()) {
+		} else if (line.text.trimmed().isEmpty()) {
 			continue;
 		}
 		const auto activeness = (i == _active)
@@ -2124,73 +2323,68 @@ void LyricsView::paintEvent(QPaintEvent *e) {
 		const auto background = line.background
 			? st::hoursgramMusicLyricsBackgroundOpacity
 			: 1.;
-		const auto opacity = (0.32 + 0.68 * activeness - (passed ? 0.08 : 0.))
+		const auto opacity = (0.34 + 0.66 * activeness - (passed ? 0.08 : 0.))
 			* background;
-		p.setOpacity(opacity);
+		const auto lineRect = QRect(textLeft, top, available, line.textHeight);
+		p.setFont(font);
 		const auto &source = _source.lines[line.index];
 		const auto sung = (i == _active) ? source.sungAt(_position) : -1.;
-		if (sung >= 0.) {
-			// Avoid TextSelection palette fill bugs across themes: draw the
-			// unsung base line cleanly, then paint the sung portion via clip.
+
+		p.save();
+		p.setClipRect(lineRect, Qt::IntersectClip);
+		if (sung >= 0. && line.singleLine) {
 			const auto len = std::max(1, int(source.text.size()));
 			const auto ratio = std::clamp(sung / float64(len), 0., 1.);
+			const auto lineW = std::min(available, fm.horizontalAdvance(line.text));
+			const auto lineStartX = (alignFlag == Qt::AlignHCenter)
+				? (textLeft + std::max(0, (available - lineW) / 2))
+				: textLeft;
 			p.setOpacity(0.42 * background);
 			p.setPen(st::windowSubTextFg);
-			line.text.drawLeft(
-				p,
-				textLeft,
-				top,
-				available,
-				width(),
-				style::al_left);
+			p.drawText(lineRect, wrapFlags, line.text);
 			if (ratio > 0.001) {
 				p.save();
-				const auto clipW = int(std::ceil(
-					std::min(available, line.text.maxWidth()) * ratio));
-				p.setClipRect(QRect(
-					textLeft,
-					top,
-					std::max(0, clipW),
-					line.textHeight + 4), Qt::IntersectClip);
+				const auto clipW = int(std::ceil(lineW * ratio));
+				p.setClipRect(
+					QRect(lineStartX, top, std::max(0, clipW), line.textHeight),
+					Qt::IntersectClip);
 				p.setOpacity(background);
 				p.setPen(st::windowBoldFg);
-				line.text.drawLeft(
-					p,
-					textLeft,
-					top,
-					available,
-					width(),
-					style::al_left);
+				p.drawText(lineRect, wrapFlags, line.text);
 				p.restore();
 			}
 		} else {
+			p.setOpacity(opacity);
 			p.setPen(anim::color(
 				st::windowSubTextFg,
 				st::windowBoldFg,
 				activeness));
-			line.text.drawLeft(
-				p,
-				textLeft,
-				top,
-				available,
-				width(),
-				style::al_left);
+			p.drawText(lineRect, wrapFlags, line.text);
 		}
-		if (!line.translation.isEmpty()) {
-			p.setOpacity(opacity * 0.85);
-			p.setPen(st::windowSubTextFg);
-			line.translation.drawLeft(
-				p,
+		p.restore();
+
+		if (!line.translation.trimmed().isEmpty() && line.translationHeight > 0) {
+			const auto transRect = QRect(
 				textLeft,
-				top + line.textHeight + st::hoursgramMusicLyricsTranslationSkip,
+				top + line.textHeight + transSkip,
 				available,
-				width(),
-				style::al_left);
+				line.translationHeight);
+			p.save();
+			p.setClipRect(transRect, Qt::IntersectClip);
+			p.setOpacity(opacity * 0.82);
+			p.setFont(transFont);
+			p.setPen(st::windowSubTextFg);
+			p.drawText(transRect, wrapFlags, line.translation);
+			p.restore();
 		}
 	}
 	p.setOpacity(1.);
 
-	const auto fade = Glass() ? 0 : std::min(padding.top(), std::max(0, height() / 5));
+	const auto customBg = (PlayerCustomization::Instance().settings().bgMode
+		!= PlayerBgMode::Adaptive);
+	const auto fade = (Glass() || customBg)
+		? 0
+		: std::min(padding.top(), std::max(0, height() / 5));
 	if (fade > 0) {
 		const auto bg = PageColor();
 		auto transparent = bg;
@@ -2834,7 +3028,7 @@ PlayerBar::PlayerBar(QWidget *parent)
 , _artwork([=] {
 	update();
 	SetTintFrom(_artwork.original());
-})
+}, true)
 , _info(this)
 , _previous(this, st::hoursgramMusicBarPrevious)
 , _play(this, st::hoursgramMusicBarPlay)
@@ -3279,16 +3473,20 @@ void PlayerBar::paintEvent(QPaintEvent *e) {
 		const auto timeWidth = st::hoursgramMusicBarTimeWidth;
 		const auto timeGap = 8;
 		const auto slider = _slider->geometry();
-		p.setPen(st::windowSubTextFg);
-		p.setFont(st::hoursgramMusicRowSub);
-		p.drawText(
-			QRect(slider.x() - timeGap - timeWidth, slider.y(), timeWidth, slider.height()),
-			_position,
-			style::al_right);
-		p.drawText(
-			QRect(slider.x() + slider.width() + timeGap, slider.y(), timeWidth, slider.height()),
-			_duration,
-			style::al_left);
+		const auto leftLimit = _info->x() + _info->width() + 6;
+		const auto posX = slider.x() - timeGap - timeWidth;
+		if (posX >= leftLimit) {
+			p.setPen(st::windowSubTextFg);
+			p.setFont(st::hoursgramMusicRowSub);
+			p.drawText(
+				QRect(posX, slider.y(), timeWidth, slider.height()),
+				_position,
+				style::al_right);
+			p.drawText(
+				QRect(slider.x() + slider.width() + timeGap, slider.y(), timeWidth, slider.height()),
+				_duration,
+				style::al_left);
+		}
 	}
 }
 
@@ -4319,7 +4517,7 @@ void FillTracks(
 	const auto show = context.show;
 
 	struct State {
-		explicit State(Fn<void()> repaint) : artwork(std::move(repaint)) {
+		explicit State(Fn<void()> repaint) : artwork(std::move(repaint), true) {
 		}
 
 		Artwork artwork;
@@ -4329,7 +4527,14 @@ void FillTracks(
 		crl::time durationMs = 0;
 		bool playing = false;
 	};
-	const auto cover = Ui::CreateChild<Ui::RpWidget>(raw);
+	const auto cover = Ui::CreateChild<Ui::AbstractButton>(raw);
+	cover->setCursor(style::cur_pointer);
+	cover->events() | rpl::on_next([=](not_null<QEvent*> e) {
+		const auto t = e->type();
+		if (t == QEvent::Enter || t == QEvent::Leave) {
+			cover->update();
+		}
+	}, cover->lifetime());
 	const auto state = raw->lifetime().make_state<State>([=] {
 		cover->update();
 	});
@@ -4345,19 +4550,27 @@ void FillTracks(
 		st::hoursgramMusicAction);
 	const auto attach = Ui::CreateChild<Ui::RoundButton>(
 		raw,
-		rpl::single(Tr("Attach lyrics", "Свой текст")),
+		rpl::single(Tr("Cover & Lyrics", "Обложка и текст")),
 		st::hoursgramMusicActionSecondary);
 	const auto karaoke = Ui::CreateChild<Ui::RoundButton>(
 		raw,
 		rpl::single(Tr("Karaoke", "Караоке")),
 		st::hoursgramMusicActionSecondary);
+	const auto playerLook = Ui::CreateChild<Ui::RoundButton>(
+		raw,
+		rpl::single(Tr("Player look", "Фон и вид")),
+		st::hoursgramMusicActionSecondary);
 	const auto controller = context.controller;
 	karaoke->setClickedCallback([=] {
 		ToggleKaraoke(controller);
 	});
+	playerLook->setClickedCallback([=] {
+		ShowPlayerSettingsBox(show, raw);
+	});
 	TintButton(add, true);
 	TintButton(attach, false);
 	TintButton(karaoke, false);
+	TintButton(playerLook, false);
 	const auto lyrics = Ui::CreateChild<LyricsView>(raw);
 	for (const auto widget : std::initializer_list<QWidget*>{
 			cover,
@@ -4366,6 +4579,7 @@ void FillTracks(
 			add,
 			attach,
 			karaoke,
+			playerLook,
 			lyrics }) {
 		widget->show();
 	}
@@ -4382,49 +4596,74 @@ void FillTracks(
 			(full - size) / 2,
 			size,
 			size);
-		auto glow = AccentColor();
-		glow.setAlphaF(0.16 * scale);
-		p.setPen(Qt::NoPen);
-		p.setBrush(glow);
-		const auto spread = st::hoursgramMusicGap;
-		p.drawRoundedRect(
-			rect.translated(0, spread),
-			st::hoursgramMusicNowCoverRadius,
-			st::hoursgramMusicNowCoverRadius);
+		if (PlayerCustomization::Instance().settings().showCoverGlow) {
+			auto glow = AccentColor();
+			glow.setAlphaF(0.16 * scale);
+			p.setPen(Qt::NoPen);
+			p.setBrush(glow);
+			const auto spread = st::hoursgramMusicGap;
+			p.drawRoundedRect(
+				rect.translated(0, spread),
+				st::hoursgramMusicNowCoverRadius,
+				st::hoursgramMusicNowCoverRadius);
+		}
 		state->artwork.paint(
 			p,
 			rect,
 			st::hoursgramMusicNowCoverRadius,
 			st::hoursgramPlayerCoverIcon,
 			st::windowBgOver->c);
+		if (cover->isOver() && Player()->current(kType).audio()) {
+			const auto pillH = 30;
+			const auto pillText = Tr("Change cover / video", "Обложка / видео");
+			const auto pillW = std::min(
+				rect.width() - 24,
+				st::semiboldFont->width(pillText) + 26);
+			const auto pill = QRect(
+				rect.x() + (rect.width() - pillW) / 2,
+				rect.y() + rect.height() - pillH - 12,
+				pillW,
+				pillH);
+			p.setPen(QPen(QColor(255, 255, 255, 50), 1.));
+			p.setBrush(QColor(14, 15, 20, 205));
+			p.drawRoundedRect(pill, pillH / 2., pillH / 2.);
+			p.setPen(QColor(255, 255, 255, 240));
+			p.setFont(st::semiboldFont);
+			p.drawText(pill, Qt::AlignCenter, pillText);
+		}
 	}, cover->lifetime());
 
 	const auto relayoutNow = [=](QSize size) {
 		const auto padding = st::hoursgramMusicPagePadding;
-		const auto colGap = 32;
-		const auto rowBtnW = add->width()
+		const auto colGap = 28;
+		const auto row1W = add->width()
 			+ st::hoursgramMusicActionSkip
 			+ attach->width();
+		const auto row2W = karaoke->width()
+			+ st::hoursgramMusicActionSkip
+			+ playerLook->width();
+		const auto maxBtnRowW = std::max(row1W, row2W);
 		const auto leftWidth = std::clamp(
-			std::max(st::hoursgramMusicNowLeftWidth, rowBtnW),
+			std::max(st::hoursgramMusicNowLeftWidth, maxBtnRowW),
 			260,
-			std::max(size.width() * 42 / 100, 260));
-		const auto coverSize = std::min(
+			std::max(size.width() * 44 / 100, 260));
+		const auto maxCoverByHeight = std::clamp(size.height() - 260, 128, st::hoursgramMusicNowCover);
+		const auto coverSize = std::min({
 			st::hoursgramMusicNowCover,
-			std::max(leftWidth - 24, 160));
+			maxCoverByHeight,
+			std::max(leftWidth - 24, 140),
+		});
 		const auto leftX = padding.left() + 12;
 		const auto colCenter = leftX + leftWidth / 2;
 
 		title->resizeToWidth(leftWidth - 16);
 		performer->resizeToWidth(leftWidth - 16);
-		const auto btnBlockH = add->isHidden()
-			? 0
-			: (st::hoursgramMusicSectionSkip
-				+ add->height()
-				+ st::hoursgramMusicActionSkip
-				+ karaoke->height());
+		const auto btnBlockH = st::hoursgramMusicSectionSkip
+			+ (add->isHidden()
+				? playerLook->height()
+				: (add->height() + st::hoursgramMusicActionSkip + karaoke->height()));
 		const auto totalLeftH = coverSize
-			+ 22
+			+ 20
 			+ title->height()
 			+ st::hoursgramPlayerPerformerSkip
 			+ performer->height()
@@ -4432,20 +4671,27 @@ void FillTracks(
 		auto top = std::max(padding.top(), (size.height() - totalLeftH) / 2);
 
 		cover->setGeometry(colCenter - coverSize / 2, top, coverSize, coverSize);
-		top += coverSize + 22;
+		top += coverSize + 20;
 		title->moveToLeft(colCenter - title->width() / 2, top);
 		top += title->height() + st::hoursgramPlayerPerformerSkip;
 		performer->moveToLeft(colCenter - performer->width() / 2, top);
 		top += performer->height() + st::hoursgramMusicSectionSkip;
 
-		const auto rowLeft = colCenter - rowBtnW / 2;
-		add->moveToLeft(rowLeft, top);
-		attach->moveToLeft(
-			rowLeft + add->width() + st::hoursgramMusicActionSkip,
-			top);
-		karaoke->moveToLeft(
-			colCenter - karaoke->width() / 2,
-			top + add->height() + st::hoursgramMusicActionSkip);
+		if (add->isHidden()) {
+			playerLook->moveToLeft(colCenter - playerLook->width() / 2, top);
+		} else {
+			const auto row1Left = colCenter - row1W / 2;
+			add->moveToLeft(row1Left, top);
+			attach->moveToLeft(
+				row1Left + add->width() + st::hoursgramMusicActionSkip,
+				top);
+			const auto row2Top = top + add->height() + st::hoursgramMusicActionSkip;
+			const auto row2Left = colCenter - row2W / 2;
+			karaoke->moveToLeft(row2Left, row2Top);
+			playerLook->moveToLeft(
+				row2Left + karaoke->width() + st::hoursgramMusicActionSkip,
+				row2Top);
+		}
 
 		const auto lyricsLeft = leftX + leftWidth + colGap;
 		const auto lyricsWidth = std::max(
@@ -4467,7 +4713,19 @@ void FillTracks(
 	const auto reloadLyrics = [=](DocumentData *document) {
 		state->lyricsFor = document ? document->id : DocumentId();
 		const auto generation = ++state->lyricsGeneration;
-		auto loaded = document ? LoadLyrics(document) : Lyrics();
+		auto loaded = Lyrics();
+		if (document) {
+			const auto custom = PlayerCustomization::Instance().trackCustom(
+				document,
+				TrackPerformer(document),
+				TrackTitle(document));
+			if (!custom.customLyrics.trimmed().isEmpty()) {
+				loaded = ParseLyrics(custom.customLyrics);
+			}
+			if (loaded.empty()) {
+				loaded = LoadLyrics(document);
+			}
+		}
 		const auto found = !loaded.empty();
 		lyrics->setLyrics(std::move(loaded));
 		if (!document) {
@@ -4491,11 +4749,31 @@ void FillTracks(
 			if (state->lyricsGeneration == generation) {
 				lyrics->setPlaceholder(Tr(
 					"No lyrics found for this track. "
-					"You can attach an .lrc or .txt file.",
+					"Click «Cover & Lyrics» to paste or import lyrics.",
 					"Текст для этого трека не нашёлся. "
-					"Можно прикрепить свой файл .lrc или .txt."));
+					"Нажмите «Обложка и текст», чтобы вставить или загрузить свой."));
 			}
 		});
+	};
+
+	const auto openTrackCustomize = [=] {
+		const auto audio = Player()->current(kType);
+		if (!audio.audio()) {
+			return;
+		}
+		const auto existing = lyrics->lyrics().empty()
+			? QString()
+			: SerializeLyrics(lyrics->lyrics());
+		ShowTrackCustomizeBox(
+			show,
+			raw,
+			FromPlaying(audio),
+			existing,
+			crl::guard(raw, [=] {
+				state->lyricsFor = 0;
+				reloadLyrics(Player()->current(kType).audio());
+				cover->update();
+			}));
 	};
 
 	const auto updateTrack = [=] {
@@ -4504,6 +4782,7 @@ void FillTracks(
 		add->setVisible(document != nullptr);
 		attach->setVisible(document != nullptr);
 		karaoke->setVisible(document != nullptr);
+		playerLook->setVisible(true);
 		if (!document) {
 			title->setText(Tr("Nothing is playing", "Ничего не играет"));
 			performer->setText(Tr(
@@ -4516,6 +4795,9 @@ void FillTracks(
 				lyrics->setPlaceholder(Tr(
 					"Lyrics of the track that plays show up here.",
 					"Здесь появится текст трека, который играет."));
+			}
+			if (!raw->size().isEmpty()) {
+				relayoutNow(raw->size());
 			}
 			return;
 		}
@@ -4554,34 +4836,16 @@ void FillTracks(
 			ShowAddToPlaylist(show, session, audio);
 		}
 	});
-	attach->setClickedCallback([=] {
-		const auto document = Player()->current(kType).audio();
-		if (!document) {
-			return;
+	cover->setClickedCallback(openTrackCustomize);
+	attach->setClickedCallback(openTrackCustomize);
+	PlayerCustomization::Instance().changes(
+	) | rpl::on_next([=] {
+		cover->update();
+		if (const auto doc = Player()->current(kType).audio()) {
+			state->lyricsFor = 0;
+			reloadLyrics(doc);
 		}
-		const auto id = document->id;
-		FileDialog::GetOpenPath(
-			raw,
-			tr::hoursgram_LyricsAttach(tr::now),
-			tr::hoursgram_LyricsFilter(tr::now),
-			crl::guard(raw, [=](FileDialog::OpenResult &&result) {
-				auto bytes = result.remoteContent;
-				// Lyrics are a few kilobytes: a file far bigger is not
-				// read into memory at all.
-				constexpr auto kMaxLyricsFile = qint64(1024 * 1024);
-				if (bytes.isEmpty() && !result.paths.isEmpty()) {
-					auto file = QFile(result.paths.front());
-					if (file.size() <= kMaxLyricsFile
-						&& file.open(QIODevice::ReadOnly)) {
-						bytes = file.read(kMaxLyricsFile);
-					}
-				}
-				if (AttachLyrics(id, bytes)) {
-					state->lyricsFor = 0;
-					reloadLyrics(Player()->current(kType).audio());
-				}
-			}));
-	});
+	}, raw->lifetime());
 
 	Player()->updatedNotifier(
 	) | rpl::filter([](const Media::Player::TrackState &track) {
@@ -4640,6 +4904,7 @@ private:
 	Ui::IconButton *_back = nullptr;
 	Logo *_logo = nullptr;
 	SearchPill *_search = nullptr;
+	Ui::RoundButton *_lookBtn = nullptr;
 	Ui::RpWidget *_side = nullptr;
 	SideMenu *_menu = nullptr;
 	PageStack *_pages = nullptr;
@@ -4690,15 +4955,62 @@ void MusicWindow::setupHost() {
 		QImage blurred;
 		base::Timer regrab;
 		crl::time lastVideoFrame = 0;
+		QString customMediaPath;
+		std::unique_ptr<HoursGram::Customization::MediaLoop> customMedia;
+		rpl::lifetime customMediaUpdates;
+		QImage customPrepared;
+		QSize customPreparedSize;
+		int customPreparedBlur = -1;
 	};
 	const auto backdrop = host->lifetime().make_state<Backdrop>();
+	const auto syncCustomBg = [=] {
+		const auto s = PlayerCustomization::Instance().settings();
+		const auto wantPath = (s.bgMode == PlayerBgMode::Media)
+			? s.bgMediaPath
+			: QString();
+		if (backdrop->customMediaPath == wantPath) {
+			backdrop->customPrepared = QImage();
+			backdrop->customPreparedBlur = -1;
+			host->update();
+			return;
+		}
+		backdrop->customMediaUpdates.destroy();
+		backdrop->customMedia = nullptr;
+		backdrop->customMediaPath = wantPath;
+		backdrop->customPrepared = QImage();
+		backdrop->customPreparedBlur = -1;
+		if (!wantPath.isEmpty()) {
+			auto loop = std::make_unique<HoursGram::Customization::MediaLoop>(
+				wantPath);
+			if (loop->valid()) {
+				backdrop->customMedia = std::move(loop);
+				backdrop->customMedia->updates() | rpl::on_next([=] {
+					const auto now = crl::now();
+					if (host->isVisible()
+						&& now - backdrop->lastVideoFrame >= 40) {
+						backdrop->lastVideoFrame = now;
+						backdrop->customPrepared = QImage();
+						host->update();
+					}
+				}, backdrop->customMediaUpdates);
+			}
+		}
+		host->update();
+	};
+	PlayerCustomization::Instance().changes(
+	) | rpl::on_next([=] {
+		syncCustomBg();
+	}, host->lifetime());
+	syncCustomBg();
 	const auto grab = [=] {
 		backdrop->blurred = QImage();
 		auto &frost = GlassFrost();
 		frost.host = host;
 		frost.image = QImage();
 		frost.veil = 120;
-		if (!Glass() || HoursGram::Customization::HasVideoBackground()) {
+		if (!Glass()
+			|| HoursGram::Customization::HasVideoBackground()
+			|| PlayerCustomization::Instance().settings().bgMode != PlayerBgMode::Adaptive) {
 			return;
 		}
 		const auto source = _controller->content();
@@ -4735,6 +5047,7 @@ void MusicWindow::setupHost() {
 		// are enough for a picture this blurred.
 		const auto now = crl::now();
 		if (Glass()
+			&& PlayerCustomization::Instance().settings().bgMode == PlayerBgMode::Adaptive
 			&& host->isVisible()
 			&& now - backdrop->lastVideoFrame >= 80) {
 			backdrop->lastVideoFrame = now;
@@ -4743,6 +5056,65 @@ void MusicWindow::setupHost() {
 	}, host->lifetime());
 	host->paintRequest() | rpl::on_next([=](QRect clip) {
 		auto p = QPainter(host);
+		const auto look = PlayerCustomization::Instance().settings();
+		if (look.bgMode == PlayerBgMode::Solid) {
+			const auto solid = QColor(look.bgColor).isValid()
+				? QColor(look.bgColor)
+				: PageColor();
+			p.fillRect(clip, solid);
+			auto tint = Tint().shown;
+			if (tint.alpha() > 0) {
+				tint.setAlpha(24);
+				p.fillRect(clip, tint);
+			}
+			return;
+		}
+		if (look.bgMode == PlayerBgMode::Media
+			&& backdrop->customMedia
+			&& !backdrop->customMedia->frame().isNull()) {
+			const auto &rawFrame = backdrop->customMedia->frame();
+			const auto needRebuild = backdrop->customPrepared.isNull()
+				|| backdrop->customPreparedSize != host->size()
+				|| backdrop->customPreparedBlur != look.bgBlur;
+			if (needRebuild && !host->size().isEmpty()) {
+				auto img = rawFrame;
+				if (look.bgBlur > 0) {
+					const auto down = img.scaled(
+						std::max(host->width() / 2, 1),
+						std::max(host->height() / 2, 1),
+						Qt::KeepAspectRatioByExpanding,
+						Qt::SmoothTransformation);
+					img = Images::BlurLargeImage(
+						std::move(down),
+						std::max(1, look.bgBlur / 2));
+				}
+				backdrop->customPrepared = std::move(img);
+				backdrop->customPreparedSize = host->size();
+				backdrop->customPreparedBlur = look.bgBlur;
+			}
+			const auto &frame = backdrop->customPrepared.isNull()
+				? rawFrame
+				: backdrop->customPrepared;
+			const auto fw = float64(frame.width());
+			const auto fh = float64(frame.height());
+			const auto hw = float64(host->width());
+			const auto hh = float64(host->height());
+			if (fw > 0. && fh > 0.) {
+				const auto scale = std::max(hw / fw, hh / fh);
+				const auto dw = fw * scale;
+				const auto dh = fh * scale;
+				p.setRenderHint(QPainter::SmoothPixmapTransform);
+				p.drawImage(
+					QRectF((hw - dw) * 0.5, (hh - dh) * 0.5, dw, dh),
+					frame);
+			}
+			const auto dimAlpha = std::clamp(look.bgDim * 255 / 100, 0, 230);
+			if (dimAlpha > 0) {
+				p.fillRect(clip, QColor(8, 8, 12, dimAlpha));
+			}
+			GlassFrost().veil = std::max(80, dimAlpha);
+			return;
+		}
 		if (!Glass()) {
 			p.fillRect(clip, PageColor());
 			return;
@@ -4760,8 +5132,9 @@ void MusicWindow::setupHost() {
 			}
 		}
 		// A dark veil keeps the text readable, the cover adds its color.
-		GlassFrost().veil = painted ? 90 : 120;
-		p.fillRect(clip, QColor(8, 8, 10, painted ? 90 : 120));
+		const auto veil = std::clamp(look.bgDim * 255 / 100, 30, 220);
+		GlassFrost().veil = veil;
+		p.fillRect(clip, QColor(8, 8, 10, veil));
 		auto tint = Tint().shown;
 		if (tint.alpha() > 0) {
 			tint.setAlpha(36);
@@ -4819,9 +5192,18 @@ void MusicWindow::setupHeader() {
 	_back->setClickedCallback([=] { close(); });
 	_logo = Ui::CreateChild<Logo>(_host.get());
 	_search = Ui::CreateChild<SearchPill>(_host.get());
+	_lookBtn = Ui::CreateChild<Ui::RoundButton>(
+		_host.get(),
+		rpl::single(Tr("Player look", "Фон и вид")),
+		st::hoursgramMusicActionSecondary);
+	_lookBtn->setClickedCallback([=] {
+		ShowPlayerSettingsBox(_show, _host.get());
+	});
+	TintButton(_lookBtn, false);
 	_back->show();
 	_logo->show();
 	_search->show();
+	_lookBtn->show();
 
 	_host->sizeValue() | rpl::on_next([=](QSize) {
 		layoutHeader();
@@ -4850,11 +5232,16 @@ void MusicWindow::layoutHeader() {
 	const auto left = std::max(
 		st::hoursgramMusicSideWidth,
 		logoLeft + _logo->width() + gap * 2);
-	const auto right = width - st::hoursgramMusicSearchRight;
+	const auto lookRight = width - gap;
+	const auto lookLeft = lookRight - _lookBtn->width();
+	_lookBtn->moveToLeft(lookLeft, (height - _lookBtn->height()) / 2);
+	const auto right = std::min(
+		width - st::hoursgramMusicSearchRight,
+		lookLeft - gap);
 	_search->setGeometry(
 		left,
 		(height - st::hoursgramMusicSearchHeight) / 2,
-		std::max(right - left, st::hoursgramMusicSearchHeight * 4),
+		std::max(right - left, 0),
 		st::hoursgramMusicSearchHeight);
 }
 
@@ -5171,6 +5558,25 @@ void MusicWindow::showTrackMenu(QueueTrack track, uint64 playlistId) {
 			&st::menuIconBlock);
 	}
 	_popup->addAction(
+		Tr("Customize cover, video & lyrics...", "Настроить обложку, видео и текст..."),
+		[=] {
+			auto currentLrc = QString();
+			if (const auto doc = track.audio.audio()) {
+				const auto loaded = LoadLyrics(doc);
+				if (!loaded.empty()) {
+					currentLrc = SerializeLyrics(loaded);
+				}
+			}
+			ShowTrackCustomizeBox(show, _host.get(), track, currentLrc);
+		},
+		&st::menuIconCustomize);
+	_popup->addAction(
+		Tr("Player background & settings...", "Фон и настройки плеера..."),
+		[=] {
+			ShowPlayerSettingsBox(show, _host.get());
+		},
+		&st::menuIconSettings);
+	_popup->addAction(
 		tr::hoursgram_AddToPlaylist(tr::now),
 		[=] {
 			withAudio([=](AudioMsgId audio) {
@@ -5271,7 +5677,7 @@ private:
 
 Karaoke::Karaoke()
 : RpWidget(nullptr)
-, _artwork([=] { update(); }) {
+, _artwork([=] { update(); }, true) {
 	setWindowFlags(Qt::Tool
 		| Qt::FramelessWindowHint
 		| Qt::WindowStaysOnTopHint
@@ -5301,6 +5707,11 @@ Karaoke::Karaoke()
 	Tint().changes.events() | rpl::on_next([=] {
 		update();
 	}, lifetime());
+	PlayerCustomization::Instance().changes(
+	) | rpl::on_next([=] {
+		_title = QString();
+		updateTrack();
+	}, lifetime());
 	updateTrack();
 }
 
@@ -5315,7 +5726,17 @@ void Karaoke::updateTrack() {
 	if (const auto document = audio.audio()) {
 		_title = TrackPerformer(document) + u" — "_q + TrackTitle(document);
 		_artwork.setTrack(FromPlaying(audio));
-		_lyrics = LoadLyrics(document);
+		_lyrics = Lyrics();
+		const auto custom = PlayerCustomization::Instance().trackCustom(
+			document,
+			TrackPerformer(document),
+			TrackTitle(document));
+		if (!custom.customLyrics.trimmed().isEmpty()) {
+			_lyrics = ParseLyrics(custom.customLyrics);
+		}
+		if (_lyrics.empty()) {
+			_lyrics = LoadLyrics(document);
+		}
 		if (_lyrics.empty()) {
 			SearchLyricsOnline(document, crl::guard(this, [=](Lyrics found) {
 				if (_generation == generation) {
