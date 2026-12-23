@@ -7,11 +7,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "hoursgram/customization/profile_gifts_3d.h"
 
+#include "hoursgram/rust/horus_rust_bridge.h"
 #include "ui/painter.h"
 #include "styles/style_basic.h"
 
 #include <QtGui/QConicalGradient>
 #include <QtGui/QFontMetricsF>
+#include <QtGui/QPaintDevice>
 #include <QtGui/QPainterPath>
 #include <QtGui/QRadialGradient>
 
@@ -132,6 +134,34 @@ GiftOrbLayout ComputeGiftOrbLayout(
 		float64 hoverAmount,
 		const QPointF &dragOffset,
 		float64 grabStrength) {
+	HoursGram::Rust::GiftOrbLayoutC rustOut;
+	if (HoursGram::Rust::ComputeGiftOrb(
+			index,
+			count,
+			orbitAngle,
+			pitch,
+			wobbleTime,
+			progress,
+			double(userpicRect.x()),
+			double(userpicRect.y()),
+			double(userpicRect.width()),
+			double(userpicRect.height()),
+			double(topBarWidth),
+			hoverAmount,
+			dragOffset.x(),
+			dragOffset.y(),
+			grabStrength,
+			rustOut)) {
+		auto out = GiftOrbLayout();
+		out.index = rustOut.index;
+		out.center = QPointF(rustOut.centerX, rustOut.centerY);
+		out.z = rustOut.z;
+		out.scale = rustOut.scale;
+		out.bubbleRadius = rustOut.bubbleRadius;
+		out.opacity = rustOut.opacity;
+		out.wobblePhase = rustOut.wobblePhase;
+		return out;
+	}
 	auto out = GiftOrbLayout();
 	out.index = index;
 
@@ -221,6 +251,67 @@ void PaintGiftBubble3D(
 	const auto edgeBase = tintEdge.isValid()
 		? tintEdge
 		: (tintCenter.isValid() ? tintCenter.darker(135) : QColor(155, 118, 255));
+
+	// Fast single-pass fused SDF renderer in horusgram_rs (replaces 7 QPainter
+	// gradient + clip passes per bubble with 1 zero-alloc Rust raster pass).
+	if (HoursGram::Rust::IsLoaded()) {
+		const auto dpr = p.device() ? std::clamp(p.device()->devicePixelRatioF(), 1.0, 3.0) : 1.0;
+		const auto logicalHalf = std::ceil(r * 1.38) + 2.0;
+		const auto pixelSide = std::clamp(
+			int(std::ceil(logicalHalf * 2.0 * dpr)),
+			16,
+			512);
+		thread_local QImage rustBuf;
+		if (rustBuf.width() != pixelSide
+			|| rustBuf.height() != pixelSide
+			|| rustBuf.format() != QImage::Format_ARGB32_Premultiplied) {
+			rustBuf = QImage(
+				pixelSide,
+				pixelSide,
+				QImage::Format_ARGB32_Premultiplied);
+		}
+		if (HoursGram::Rust::RenderGiftBubble(
+				rustBuf,
+				float(r * dpr),
+				float(orb.wobblePhase),
+				orb.index,
+				float(depth),
+				float(hover),
+				coreBase,
+				edgeBase,
+				hasGiftBg)) {
+			p.save();
+			auto hq = PainterHighQualityEnabler(p);
+			p.setOpacity(orb.opacity);
+			const auto targetRect = QRectF(
+				c.x() - logicalHalf,
+				c.y() - logicalHalf,
+				logicalHalf * 2.0,
+				logicalHalf * 2.0);
+			p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+			p.drawImage(targetRect, rustBuf);
+			if (!stickerFrame.isNull()) {
+				const auto stickerSide = r * 1.24;
+				const auto stickerRect = QRectF(
+					c.x() - stickerSide * 0.5,
+					c.y() - stickerSide * 0.5,
+					stickerSide,
+					stickerSide);
+				p.drawImage(stickerRect, stickerFrame);
+			}
+			// Light front glass glaze over the sticker so it sits inside the bubble.
+			const auto glazeCenter = QPointF(c.x() - r * 0.24, c.y() - r * 0.34);
+			auto glaze = QRadialGradient(glazeCenter, r * 0.66);
+			glaze.setColorAt(0.0, QColor(255, 255, 255, 48 + int(22. * hover)));
+			glaze.setColorAt(0.5, QColor(255, 255, 255, 12));
+			glaze.setColorAt(1.0, QColor(255, 255, 255, 0));
+			p.setPen(Qt::NoPen);
+			p.setBrush(glaze);
+			p.drawEllipse(glazeCenter, r * 0.58, r * 0.38);
+			p.restore();
+			return;
+		}
+	}
 
 	const auto blob = BuildOrganicBubblePath(c, r, orb.wobblePhase, orb.index);
 

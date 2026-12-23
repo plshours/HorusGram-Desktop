@@ -232,6 +232,30 @@ jobs:
           fi
           hdiutil detach "$MOUNT_DIR" || true
 
+      - name: Build and bundle HorusGram Rust visual engine
+        if: success()
+        continue-on-error: true
+        run: |
+          APP_BUNDLE="out/Release/HoursGram.app"
+          if [ ! -d "$APP_BUNDLE" ]; then
+            APP_BUNDLE=$(find out/Release -maxdepth 2 -name "*.app" | head -n 1)
+          fi
+          if ! command -v cargo >/dev/null 2>&1 && [ -x "$THIRD_PARTY_DIR/rust/cargo/bin/cargo" ]; then
+            export RUSTUP_HOME="$THIRD_PARTY_DIR/rust/rustup"
+            export CARGO_HOME="$THIRD_PARTY_DIR/rust/cargo"
+            export PATH="$CARGO_HOME/bin:$PATH"
+          fi
+          if command -v cargo >/dev/null 2>&1; then
+            cargo build --release --manifest-path Telegram/SourceFiles/hoursgram/rust/horusgram_rs/Cargo.toml
+            DYLIB="Telegram/SourceFiles/hoursgram/rust/horusgram_rs/target/release/libhorusgram_rs.dylib"
+            if [ -f "$DYLIB" ] && [ -d "$APP_BUNDLE" ]; then
+              mkdir -p "$APP_BUNDLE/Contents/Frameworks"
+              cp "$DYLIB" "$APP_BUNDLE/Contents/Frameworks/libhorusgram_rs.dylib"
+              install_name_tool -id "@rpath/libhorusgram_rs.dylib" "$APP_BUNDLE/Contents/Frameworks/libhorusgram_rs.dylib" || true
+              ls -lh "$APP_BUNDLE/Contents/Frameworks/libhorusgram_rs.dylib"
+            fi
+          fi
+
       - name: Sign and package DMG
         if: success()
         run: |

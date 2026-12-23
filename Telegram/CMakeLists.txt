@@ -1594,6 +1594,8 @@ PRIVATE
     hoursgram/music/music_wave.h
     hoursgram/music/music_window.cpp
     hoursgram/music/music_window.h
+    hoursgram/rust/horus_rust_bridge.cpp
+    hoursgram/rust/horus_rust_bridge.h
     hoursgram/proxy/ws_proxy.cpp
     hoursgram/proxy/ws_proxy.h
     hoursgram/transcribe/voice_transcriber.cpp

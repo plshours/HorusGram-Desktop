@@ -105,6 +105,19 @@ jobs:
           chmod +x "$dest"
           ls -la "$dest"
 
+      - name: Build and bundle HorusGram Rust visual engine
+        if: success()
+        continue-on-error: true
+        run: |
+          if command -v cargo >/dev/null 2>&1; then
+            cargo build --release --manifest-path Telegram/SourceFiles/hoursgram/rust/horusgram_rs/Cargo.toml
+            SO="Telegram/SourceFiles/hoursgram/rust/horusgram_rs/target/release/libhorusgram_rs.so"
+            if [ -f "$SO" ]; then
+              cp "$SO" out/Release/libhorusgram_rs.so
+              ls -lh out/Release/libhorusgram_rs.so
+            fi
+          fi
+
       - name: Package for Arch, Manjaro and the rest
         run: |
           chmod +x .github/scripts/package_linux.sh

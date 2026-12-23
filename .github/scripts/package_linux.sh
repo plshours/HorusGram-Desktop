@@ -33,6 +33,9 @@ fi
 if [ -f "$build/TgWsProxy_linux" ]; then
 	cp "$build/TgWsProxy_linux" "$stage/"
 fi
+if [ -f "$build/libhorusgram_rs.so" ]; then
+	cp "$build/libhorusgram_rs.so" "$stage/"
+fi
 cp "$root/lib/xdg/com.hoursgram.desktop.desktop" "$stage/"
 cp "$root/lib/xdg/com.hoursgram.desktop.metainfo.xml" "$stage/"
 cp "$root/lib/xdg/com.hoursgram.desktop.service" "$stage/"
@@ -56,6 +59,9 @@ if [ -f "$here/Updater" ]; then
 fi
 if [ -f "$here/TgWsProxy_linux" ]; then
 	install -Dm755 "$here/TgWsProxy_linux" "$prefix/bin/TgWsProxy_linux"
+fi
+if [ -f "$here/libhorusgram_rs.so" ]; then
+	install -Dm755 "$here/libhorusgram_rs.so" "$prefix/lib/libhorusgram_rs.so"
 fi
 install -Dm644 "$here/com.hoursgram.desktop.desktop" \
 	"$prefix/share/applications/com.hoursgram.desktop.desktop"
@@ -105,6 +111,9 @@ package() {
 	fi
 	if [ -f TgWsProxy_linux ]; then
 		install -Dm755 TgWsProxy_linux "\$pkgdir/usr/bin/TgWsProxy_linux"
+	fi
+	if [ -f libhorusgram_rs.so ]; then
+		install -Dm755 libhorusgram_rs.so "\$pkgdir/usr/lib/libhorusgram_rs.so"
 	fi
 	install -Dm644 com.hoursgram.desktop.desktop \\
 		"\$pkgdir/usr/share/applications/com.hoursgram.desktop.desktop"

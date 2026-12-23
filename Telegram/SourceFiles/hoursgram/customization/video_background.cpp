@@ -11,6 +11,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/file_utilities.h"
 #include "ffmpeg/ffmpeg_utility.h"
 #include "hoursgram/music/music_common.h"
+#include "hoursgram/rust/horus_rust_bridge.h"
 #include "mainwindow.h"
 #include "ui/image/image_prepare.h"
 #include "window/window_session_controller.h"
@@ -243,9 +244,13 @@ QImage Decoder::convert(int blur) {
 	// The blur is given in pixels of the screen; this picture is a few
 	// times smaller than the window it covers.
 	const auto radius = std::clamp(blur / 3, 0, 20);
-	return radius
-		? Images::BlurLargeImage(std::move(image), radius)
-		: image;
+	if (radius > 0) {
+		if (HoursGram::Rust::BlurInPlace(image, radius)) {
+			return image;
+		}
+		return Images::BlurLargeImage(std::move(image), radius);
+	}
+	return image;
 }
 
 QImage Decoder::next(int blur) {

@@ -46,16 +46,6 @@ namespace {
 constexpr auto kMaxMediaBytes = qint64(80) * 1024 * 1024;
 constexpr auto kMaxLyricsBytes = qint64(1024) * 1024;
 
-[[nodiscard]] bool UsesRu() {
-	const auto id = Lang::GetInstance().id();
-	const auto base = Lang::GetInstance().baseId();
-	return id.startsWith(u"ru"_q) || base.startsWith(u"ru"_q);
-}
-
-[[nodiscard]] QString Tr(const char *en, const char *ru) {
-	return UsesRu() ? QString::fromUtf8(ru) : QString::fromUtf8(en);
-}
-
 [[nodiscard]] QString StoreRoot() {
 	return cWorkingDir() + u"tdata/hoursgram_music_custom/"_q;
 }

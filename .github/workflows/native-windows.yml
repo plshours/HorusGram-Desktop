@@ -294,6 +294,31 @@ jobs:
           }
           Write-Output "Downloaded $((Get-Item $dest).Length) bytes"
 
+      - name: Build and bundle HorusGram Rust visual engine
+        if: success()
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $manifest = "Telegram/SourceFiles/hoursgram/rust/horusgram_rs/Cargo.toml"
+          $cargo = (Get-Command cargo -ErrorAction SilentlyContinue)?.Source
+          if (-not $cargo -and (Test-Path "$env:THIRD_PARTY_DIR\rust\cargo\bin\cargo.exe")) {
+            $env:RUSTUP_HOME = "$env:THIRD_PARTY_DIR\rust\rustup"
+            $env:CARGO_HOME = "$env:THIRD_PARTY_DIR\rust\cargo"
+            $env:PATH = "$env:CARGO_HOME\bin;$env:PATH"
+            $cargo = "$env:CARGO_HOME\bin\cargo.exe"
+          }
+          if (-not $cargo) {
+            Write-Output "cargo not found; skipping horusgram_rs.dll (C++ fallback active)"
+            exit 0
+          }
+          & $cargo build --release --manifest-path $manifest
+          $dll = "Telegram/SourceFiles/hoursgram/rust/horusgram_rs/target/release/horusgram_rs.dll"
+          $destDir = "out/$env:BUILD_CONFIGURATION"
+          if ((Test-Path $dll) -and (Test-Path $destDir)) {
+            Copy-Item -Force $dll (Join-Path $destDir "horusgram_rs.dll")
+            Write-Output "Bundled horusgram_rs.dll ($((Get-Item $dll).Length) bytes)"
+          }
+
       # Only a build that went through records what it was built from. After a
       # failed one the restored fingerprints stay, so everything changed since
       # the last good build is compiled again next time.

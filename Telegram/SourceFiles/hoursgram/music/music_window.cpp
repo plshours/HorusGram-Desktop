@@ -40,6 +40,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "hoursgram/music/music_soundcloud.h"
 #include "hoursgram/music/music_sources.h"
 #include "hoursgram/music/music_wave.h"
+#include "hoursgram/rust/horus_rust_bridge.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "media/audio/media_audio.h"
@@ -144,6 +145,9 @@ constexpr auto kCoverMinSaturation = 0.25f;
 [[nodiscard]] QColor CoverTint(const QImage &image) {
 	if (image.isNull()) {
 		return QColor(0, 0, 0, 0);
+	}
+	if (const auto rustTint = HoursGram::Rust::ExtractCoverTint(image)) {
+		return *rustTint;
 	}
 	const auto small = image.scaled(
 		12,
@@ -5030,8 +5034,16 @@ void MusicWindow::setupHost() {
 			std::max(image.height() / 4, 1),
 			Qt::IgnoreAspectRatio,
 			Qt::SmoothTransformation);
-		backdrop->blurred = Images::BlurLargeImage(std::move(image), 4);
-		frost.image = Images::BlurLargeImage(std::move(small), 6);
+		if (HoursGram::Rust::BlurInPlace(image, 4)) {
+			backdrop->blurred = std::move(image);
+		} else {
+			backdrop->blurred = Images::BlurLargeImage(std::move(image), 4);
+		}
+		if (HoursGram::Rust::BlurInPlace(small, 6)) {
+			frost.image = std::move(small);
+		} else {
+			frost.image = Images::BlurLargeImage(std::move(small), 6);
+		}
 		host->update();
 	};
 	backdrop->regrab.setCallback(grab);
@@ -5079,14 +5091,17 @@ void MusicWindow::setupHost() {
 			if (needRebuild && !host->size().isEmpty()) {
 				auto img = rawFrame;
 				if (look.bgBlur > 0) {
-					const auto down = img.scaled(
+					auto down = img.scaled(
 						std::max(host->width() / 2, 1),
 						std::max(host->height() / 2, 1),
 						Qt::KeepAspectRatioByExpanding,
 						Qt::SmoothTransformation);
-					img = Images::BlurLargeImage(
-						std::move(down),
-						std::max(1, look.bgBlur / 2));
+					const auto r = std::max(1, look.bgBlur / 2);
+					if (HoursGram::Rust::BlurInPlace(down, r)) {
+						img = std::move(down);
+					} else {
+						img = Images::BlurLargeImage(std::move(down), r);
+					}
 				}
 				backdrop->customPrepared = std::move(img);
 				backdrop->customPreparedSize = host->size();
