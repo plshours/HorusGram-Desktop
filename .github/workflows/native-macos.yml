@@ -28,7 +28,7 @@ concurrency:
 jobs:
   build:
     name: Build HorusGram macOS (${{ github.event.inputs.arch || 'arm64' }})
-    runs-on: macos-14
+    runs-on: macos-latest
     timeout-minutes: 360
     env:
       MAC_ARCH: ${{ github.event.inputs.arch || 'arm64' }}
