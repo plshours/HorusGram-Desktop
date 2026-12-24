@@ -14,6 +14,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/random.h"
 #include "core/file_utilities.h"
 #include "core/shortcuts.h"
+#include "hoursgram/rust/horus_rust_bridge.h"
 #include "lang/lang_keys.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/chat/attach/attach_bot_downloads.h"
@@ -1025,8 +1026,10 @@ struct Panel::WebviewWithLifetime {
 	WebviewWithLifetime(
 		QWidget *parent = nullptr,
 		Webview::WindowConfig config = Webview::WindowConfig());
+	~WebviewWithLifetime();
 
 	Webview::Window window;
+	uint64_t rustSessionId = 0;
 	std::vector<QPointer<RpWidget>> boxes;
 	rpl::lifetime boxesLifetime;
 	rpl::lifetime lifetime;
@@ -1224,7 +1227,19 @@ QPoint Panel::Button::prepareRippleStartPosition() const {
 Panel::WebviewWithLifetime::WebviewWithLifetime(
 	QWidget *parent,
 	Webview::WindowConfig config)
-: window(parent, std::move(config)) {
+: window(parent, std::move(config))
+, rustSessionId(HoursGram::Rust::WebviewSessionOpen(int64_t(crl::now()))) {
+}
+
+Panel::WebviewWithLifetime::~WebviewWithLifetime() {
+	if (window.widget()) {
+		if (const auto cleanupJs = HoursGram::Rust::WebviewMemoryCleanupJs();
+				!cleanupJs.isEmpty()) {
+			window.eval(cleanupJs);
+		}
+		window.navigate(u"about:blank"_q);
+	}
+	HoursGram::Rust::WebviewSessionClose(rustSessionId);
 }
 
 Panel::Progress::Progress(QWidget *parent, Fn<QRect()> rect)
@@ -2371,6 +2386,19 @@ bool Panel::createWebview(const Webview::ThemeParams &params) {
 		const auto bytes = QByteArray::fromRawData(
 			message.text.data(),
 			int(message.text.size()));
+		const auto rustSid = _webview ? _webview->rustSessionId : 0;
+		const auto ipcStatus = HoursGram::Rust::WebviewValidateIpc(
+			rustSid,
+			bytes,
+			int64_t(crl::now()));
+		if (ipcStatus != 0) {
+			LogNativeMessageRejected(
+				(ipcStatus == 3)
+					? u"rust ipc rate limit"_q
+					: u"rust ipc firewall"_q,
+				quint64(message.text.size()));
+			return;
+		}
 		const auto parsed = ParseNativeMessage(
 			bytes,
 			QString::fromStdString(message.sourceUrl),
@@ -2551,6 +2579,12 @@ bool Panel::createWebview(const Webview::ThemeParams &params) {
 	});
 
 	raw->setNavigationPolicyHandler([=](const QString &uri, bool newWindow) {
+		const auto rustSid = _webview ? _webview->rustSessionId : 0;
+		if (!_externalShell
+			&& !HoursGram::Rust::WebviewCheckNavigation(rustSid, uri, false)) {
+			LOG(("BotWebView Error: Rust URL firewall blocked navigation."));
+			return false;
+		}
 		if (_delegate->botHandleLocalUri(uri, false)) {
 			return false;
 		} else if (newWindow) {
@@ -2563,6 +2597,12 @@ bool Panel::createWebview(const Webview::ThemeParams &params) {
 	});
 	raw->setNavigationDoneHandler([=](bool success) {
 		hideWebviewProgress();
+		if (success && !_externalShell && Ui::HoursGramGraphite() && _webview) {
+			if (const auto cssJs = HoursGram::Rust::WebviewGraphiteCssJs();
+					!cssJs.isEmpty()) {
+				_webview->window.eval(cssJs);
+			}
+		}
 		if (_externalShell && !_externalShellBootstrapped) {
 			if (!success) {
 				invalidateExternalShellSession();
@@ -2952,7 +2992,9 @@ void Panel::openExternalLink(const QJsonObject &args) {
 	}
 	const auto iv = args["try_instant_view"].toBool();
 	const auto url = args["url"].toString();
-	if (!_delegate->botValidateExternalLink(url)) {
+	const auto rustSid = _webview ? _webview->rustSessionId : 0;
+	if (!HoursGram::Rust::WebviewCheckNavigation(rustSid, url, true)
+		|| !_delegate->botValidateExternalLink(url)) {
 		LOG(("BotWebView Error: Bad url in openExternalLink."));
 		requestClose();
 		return;

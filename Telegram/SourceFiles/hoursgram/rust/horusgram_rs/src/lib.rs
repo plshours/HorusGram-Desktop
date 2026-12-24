@@ -7,6 +7,7 @@ pub mod bubble3d;
 pub mod glass;
 pub mod messaging;
 pub mod palette;
+pub mod webview;
 
 use anim::{HorusGiftPhysicsState, HorusSpringState};
 use bubble3d::HorusGiftOrbLayout;
@@ -14,7 +15,7 @@ use bubble3d::HorusGiftOrbLayout;
 /// ABI version checked by C++ bridge on startup.
 #[no_mangle]
 pub extern "C" fn horus_rs_abi_version() -> u32 {
-    2
+    3
 }
 
 /// Fast in-place 3-pass sliding-window Gaussian-equivalent blur on BGRA32 premultiplied buffers.
@@ -312,6 +313,85 @@ pub unsafe extern "C" fn horus_utf16_len(utf8_ptr: *const u8, utf8_len: i32) -> 
     }
 }
 
+/// Opens a tracked Mini App WebView session in Rust.
+#[no_mangle]
+pub extern "C" fn horus_webview_session_open(now_ms: i64) -> u64 {
+    webview::session_open(now_ms)
+}
+
+/// Closes a tracked Mini App WebView session in Rust.
+#[no_mangle]
+pub extern "C" fn horus_webview_session_close(session_id: u64) {
+    webview::session_close(session_id);
+}
+
+/// Validates a Mini App URL before navigation or external opening. Returns 1 if allowed, 0 if blocked.
+#[no_mangle]
+pub unsafe extern "C" fn horus_webview_check_navigation(
+    session_id: u64,
+    url_ptr: *const u8,
+    url_len: i32,
+    is_external_link: i32,
+) -> i32 {
+    if url_ptr.is_null() || url_len <= 0 {
+        return 0;
+    }
+    let bytes = std::slice::from_raw_parts(url_ptr, url_len as usize);
+    let url = match std::str::from_utf8(bytes) {
+        Ok(s) => s,
+        Err(_) => return 0,
+    };
+    if webview::check_navigation(session_id, url, is_external_link != 0) {
+        1
+    } else {
+        0
+    }
+}
+
+/// Pre-validates and rate-limits a Mini App JS->Native IPC JSON payload.
+/// Returns 0=OK, 1=size invalid, 2=malformed/depth bomb, 3=rate limited.
+#[no_mangle]
+pub unsafe extern "C" fn horus_webview_validate_ipc(
+    session_id: u64,
+    payload_ptr: *const u8,
+    payload_len: i32,
+    now_ms: i64,
+) -> i32 {
+    if payload_ptr.is_null() || payload_len <= 0 {
+        return 1;
+    }
+    let bytes = std::slice::from_raw_parts(payload_ptr, payload_len as usize);
+    webview::validate_ipc(session_id, bytes, now_ms)
+}
+
+/// Copies the Rust memory-reclamation JS snippet into `out_ptr`. Returns written byte length.
+#[no_mangle]
+pub unsafe extern "C" fn horus_webview_memory_cleanup_js(
+    out_ptr: *mut u8,
+    out_cap: i32,
+) -> i32 {
+    let js = webview::MEMORY_CLEANUP_JS;
+    if out_ptr.is_null() || out_cap < js.len() as i32 {
+        return js.len() as i32;
+    }
+    std::ptr::copy_nonoverlapping(js.as_ptr(), out_ptr, js.len());
+    js.len() as i32
+}
+
+/// Copies the Rust Graphite Mini App CSS polish JS snippet into `out_ptr`. Returns written byte length.
+#[no_mangle]
+pub unsafe extern "C" fn horus_webview_graphite_css_js(
+    out_ptr: *mut u8,
+    out_cap: i32,
+) -> i32 {
+    let js = webview::GRAPHITE_POLISH_JS;
+    if out_ptr.is_null() || out_cap < js.len() as i32 {
+        return js.len() as i32;
+    }
+    std::ptr::copy_nonoverlapping(js.as_ptr(), out_ptr, js.len());
+    js.len() as i32
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -438,5 +518,33 @@ mod tests {
         let n = messaging::sanitize_outgoing_utf8(dirty, &mut out).unwrap();
         assert_eq!(std::str::from_utf8(&out[..n]).unwrap(), "Приветмир\n");
         assert_eq!(messaging::utf16_code_units("A🔥"), 3);
+    }
+
+    #[test]
+    fn test_webview_security_ipc_and_lifecycle() {
+        let sid = webview::session_open(1000);
+        assert!(sid > 0);
+        assert!(webview::check_navigation(sid, "https://app.tonkeeper.com/pay", false));
+        assert!(webview::check_navigation(sid, "tg://resolve?domain=durov", true));
+        assert!(!webview::check_navigation(sid, "javascript:alert(1)", false));
+        assert!(!webview::check_navigation(sid, "file:///C:/Windows/win.ini", false));
+        assert!(!webview::check_navigation(sid, "https://user:pass@evil.com/", true));
+        assert!(!webview::check_navigation(sid, "http://169.254.169.254/latest/meta-data", false));
+        assert!(!webview::check_navigation(sid, "ms-msdt:/id", true));
+
+        assert_eq!(webview::validate_ipc(sid, br#"["web_app_ready",{}]"#, 1010), 0);
+        // Deep JSON nesting bomb (>32) must be rejected.
+        let bomb = format!("{}{}", "[".repeat(40), "]".repeat(40));
+        assert_eq!(webview::validate_ipc(sid, bomb.as_bytes(), 1020), 2);
+        // Flood protection: >80 rapid messages at the same timestamp must trigger rate limit (3).
+        let mut hit_limit = false;
+        for _ in 0..100 {
+            if webview::validate_ipc(sid, br#"["web_app_ready"]"#, 1030) == 3 {
+                hit_limit = true;
+                break;
+            }
+        }
+        assert!(hit_limit);
+        webview::session_close(sid);
     }
 }

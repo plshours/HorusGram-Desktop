@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #pragma once
 
+#include <QtCore/QByteArray>
 #include <QtCore/QString>
 #include <QtGui/QColor>
 #include <QtGui/QImage>
@@ -132,5 +133,20 @@ bool SanitizeOutgoingText(QString &text);
 
 // Exact Telegram UTF-16 code-unit length counter.
 [[nodiscard]] int Utf16Len(const QString &text);
+
+// Mini Apps WebView Rust Engine (session lifecycle, URL firewall, IPC rate-limiter & cleanup).
+[[nodiscard]] uint64_t WebviewSessionOpen(int64_t nowMs);
+void WebviewSessionClose(uint64_t sessionId);
+[[nodiscard]] bool WebviewCheckNavigation(
+	uint64_t sessionId,
+	const QString &url,
+	bool isExternalLink);
+// Returns 0=OK, 1=size invalid, 2=malformed/depth bomb, 3=rate limited.
+[[nodiscard]] int WebviewValidateIpc(
+	uint64_t sessionId,
+	const QByteArray &payload,
+	int64_t nowMs);
+[[nodiscard]] QByteArray WebviewMemoryCleanupJs();
+[[nodiscard]] QByteArray WebviewGraphiteCssJs();
 
 } // namespace HoursGram::Rust

@@ -42,6 +42,11 @@ using StepGiftPhysicsFn = GiftPhysicsStateC(*)(
 using CheckDuplicateSendFn = int(*)(uint64_t, const uint8_t*, int, int64_t);
 using SanitizeOutgoingUtf8Fn = int(*)(const uint8_t*, int, uint8_t*, int);
 using Utf16LenFn = int(*)(const uint8_t*, int);
+using WebviewSessionOpenFn = uint64_t(*)(int64_t);
+using WebviewSessionCloseFn = void(*)(uint64_t);
+using WebviewCheckNavFn = int(*)(uint64_t, const uint8_t*, int, int);
+using WebviewValidateIpcFn = int(*)(uint64_t, const uint8_t*, int, int64_t);
+using WebviewGetJsFn = int(*)(uint8_t*, int);
 
 struct EngineApi {
 	QLibrary lib;
@@ -58,6 +63,12 @@ struct EngineApi {
 	CheckDuplicateSendFn checkDuplicateSend = nullptr;
 	SanitizeOutgoingUtf8Fn sanitizeOutgoingUtf8 = nullptr;
 	Utf16LenFn utf16Len = nullptr;
+	WebviewSessionOpenFn webviewSessionOpen = nullptr;
+	WebviewSessionCloseFn webviewSessionClose = nullptr;
+	WebviewCheckNavFn webviewCheckNav = nullptr;
+	WebviewValidateIpcFn webviewValidateIpc = nullptr;
+	WebviewGetJsFn webviewMemoryCleanupJs = nullptr;
+	WebviewGetJsFn webviewGraphiteCssJs = nullptr;
 	bool ready = false;
 };
 
@@ -114,8 +125,20 @@ struct EngineApi {
 				api.lib.resolve("horus_sanitize_outgoing_utf8"));
 			api.utf16Len = reinterpret_cast<Utf16LenFn>(
 				api.lib.resolve("horus_utf16_len"));
+			api.webviewSessionOpen = reinterpret_cast<WebviewSessionOpenFn>(
+				api.lib.resolve("horus_webview_session_open"));
+			api.webviewSessionClose = reinterpret_cast<WebviewSessionCloseFn>(
+				api.lib.resolve("horus_webview_session_close"));
+			api.webviewCheckNav = reinterpret_cast<WebviewCheckNavFn>(
+				api.lib.resolve("horus_webview_check_navigation"));
+			api.webviewValidateIpc = reinterpret_cast<WebviewValidateIpcFn>(
+				api.lib.resolve("horus_webview_validate_ipc"));
+			api.webviewMemoryCleanupJs = reinterpret_cast<WebviewGetJsFn>(
+				api.lib.resolve("horus_webview_memory_cleanup_js"));
+			api.webviewGraphiteCssJs = reinterpret_cast<WebviewGetJsFn>(
+				api.lib.resolve("horus_webview_graphite_css_js"));
 			if (api.abiVersion
-				&& api.abiVersion() == 2
+				&& api.abiVersion() == 3
 				&& api.blurInPlace
 				&& api.prepareGlassBackdrop
 				&& api.renderGlassPanel
@@ -127,7 +150,13 @@ struct EngineApi {
 				&& api.stepGiftPhysics
 				&& api.checkDuplicateSend
 				&& api.sanitizeOutgoingUtf8
-				&& api.utf16Len) {
+				&& api.utf16Len
+				&& api.webviewSessionOpen
+				&& api.webviewSessionClose
+				&& api.webviewCheckNav
+				&& api.webviewValidateIpc
+				&& api.webviewMemoryCleanupJs
+				&& api.webviewGraphiteCssJs) {
 				api.ready = true;
 				return;
 			}
@@ -404,6 +433,83 @@ int Utf16Len(const QString &text) {
 	return api.utf16Len(
 		reinterpret_cast<const uint8_t*>(utf8.constData()),
 		int(utf8.size()));
+}
+
+uint64_t WebviewSessionOpen(int64_t nowMs) {
+	const auto &api = Api();
+	return api.ready ? api.webviewSessionOpen(nowMs) : 0;
+}
+
+void WebviewSessionClose(uint64_t sessionId) {
+	const auto &api = Api();
+	if (api.ready && sessionId != 0) {
+		api.webviewSessionClose(sessionId);
+	}
+}
+
+bool WebviewCheckNavigation(
+		uint64_t sessionId,
+		const QString &url,
+		bool isExternalLink) {
+	const auto &api = Api();
+	if (!api.ready) {
+		return true;
+	}
+	const auto utf8 = url.toUtf8();
+	return api.webviewCheckNav(
+		sessionId,
+		reinterpret_cast<const uint8_t*>(utf8.constData()),
+		int(utf8.size()),
+		isExternalLink ? 1 : 0) != 0;
+}
+
+int WebviewValidateIpc(
+		uint64_t sessionId,
+		const QByteArray &payload,
+		int64_t nowMs) {
+	const auto &api = Api();
+	if (!api.ready) {
+		return 0;
+	}
+	return api.webviewValidateIpc(
+		sessionId,
+		reinterpret_cast<const uint8_t*>(payload.constData()),
+		int(payload.size()),
+		nowMs);
+}
+
+QByteArray WebviewMemoryCleanupJs() {
+	const auto &api = Api();
+	if (!api.ready) {
+		return {};
+	}
+	const auto needed = api.webviewMemoryCleanupJs(nullptr, 0);
+	if (needed <= 0) {
+		return {};
+	}
+	QByteArray out(needed, Qt::Uninitialized);
+	const auto written = api.webviewMemoryCleanupJs(
+		reinterpret_cast<uint8_t*>(out.data()),
+		needed);
+	out.resize(std::max(0, written));
+	return out;
+}
+
+QByteArray WebviewGraphiteCssJs() {
+	const auto &api = Api();
+	if (!api.ready) {
+		return {};
+	}
+	const auto needed = api.webviewGraphiteCssJs(nullptr, 0);
+	if (needed <= 0) {
+		return {};
+	}
+	QByteArray out(needed, Qt::Uninitialized);
+	const auto written = api.webviewGraphiteCssJs(
+		reinterpret_cast<uint8_t*>(out.data()),
+		needed);
+	out.resize(std::max(0, written));
+	return out;
 }
 
 } // namespace HoursGram::Rust
