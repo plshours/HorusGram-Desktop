@@ -123,7 +123,7 @@ pub fn check_navigation(session_id: u64, url: &str, is_external_link: bool) -> b
 
     // Hard-block dangerous / code-execution / local-file schemes.
     let allowed_scheme = if is_external_link {
-        matches!(scheme, "https" | "http" | "tg" | "ton" | "mailto")
+        matches!(scheme, "https" | "http" | "tg" | "ton" | "mailto" | "tel")
     } else {
         matches!(scheme, "https" | "http" | "tg" | "ton" | "blob" | "mailto")
     };

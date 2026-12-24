@@ -282,19 +282,25 @@ void PaintGlass(
 		float64 strength = 1.) {
 	auto hq = PainterHighQualityEnabler(p);
 	PaintFrost(p, rect, radius);
-	const auto w = int(std::ceil(rect.width()));
-	const auto h = int(std::ceil(rect.height()));
-	if (HoursGram::Rust::IsLoaded() && w > 2 && h > 2 && w <= 1600 && h <= 1200) {
-		const auto line = style::ConvertScaleExact(1.);
+	const auto dpr = p.device()
+		? std::clamp(p.device()->devicePixelRatioF(), 1.0, 3.0)
+		: 1.0;
+	const auto w = int(std::ceil(rect.width() * dpr));
+	const auto h = int(std::ceil(rect.height() * dpr));
+	if (HoursGram::Rust::IsLoaded() && w > 2 && h > 2 && w <= 2400 && h <= 1600) {
+		const auto line = style::ConvertScaleExact(1.) * dpr;
 		thread_local QImage glassBuf;
 		if (glassBuf.width() != w
 			|| glassBuf.height() != h
 			|| glassBuf.format() != QImage::Format_ARGB32_Premultiplied) {
 			glassBuf = QImage(w, h, QImage::Format_ARGB32_Premultiplied);
+		} else {
+			glassBuf.detach();
 		}
+		glassBuf.setDevicePixelRatio(dpr);
 		if (HoursGram::Rust::RenderGlassPanel(
 				glassBuf,
-				float(radius),
+				float(radius * dpr),
 				Tint().shown,
 				float(strength),
 				float(line))) {
@@ -2146,9 +2152,9 @@ void LyricsView::relayout() {
 	_layoutCentered = s.lyricsCentered;
 
 	const auto font = lineFont();
-	const auto fm = QFontMetrics(font);
+	const auto fm = QFontMetrics(font, this);
 	const auto transFont = translationFont();
-	const auto tfm = QFontMetrics(transFont);
+	const auto tfm = QFontMetrics(transFont, this);
 	const auto wrapFlags = lineAlignFlag()
 		| Qt::AlignTop
 		| Qt::TextWordWrap
@@ -2167,7 +2173,7 @@ void LyricsView::relayout() {
 				QRect(0, 0, available, 1000000),
 				wrapFlags,
 				line.text);
-			line.textHeight = std::max(fm.height(), br.height()) + 6;
+			line.textHeight = std::max(fm.height(), br.height()) + 8;
 			line.singleLine = (br.height() <= fm.height() + fm.leading() + 4);
 		}
 		line.height = line.textHeight;
@@ -2177,7 +2183,7 @@ void LyricsView::relayout() {
 				QRect(0, 0, available, 1000000),
 				wrapFlags,
 				line.translation);
-			line.translationHeight = std::max(tfm.height(), tbr.height()) + 4;
+			line.translationHeight = std::max(tfm.height(), tbr.height()) + 6;
 			line.height += transSkip + line.translationHeight;
 		}
 		top += line.height + lineGap;
@@ -2320,8 +2326,28 @@ void LyricsView::paintEvent(QPaintEvent *e) {
 		return;
 	}
 	validateLayout();
+	const auto look = PlayerCustomization::Instance().settings();
+	const auto useLightOnDark = [&] {
+		if (look.bgMode == PlayerBgMode::Media) {
+			return true;
+		}
+		if (look.bgMode == PlayerBgMode::Solid) {
+			const auto c = QColor(look.bgColor);
+			if (c.isValid()) {
+				const auto lum = 0.299 * c.redF() + 0.587 * c.greenF() + 0.114 * c.blueF();
+				return lum < 0.5;
+			}
+		}
+		return false;
+	}();
+	const auto activePenColor = useLightOnDark
+		? QColor(255, 255, 255)
+		: st::windowBoldFg->c;
+	const auto inactivePenColor = useLightOnDark
+		? QColor(220, 224, 234)
+		: st::windowSubTextFg->c;
 	const auto font = lineFont();
-	const auto fm = QFontMetrics(font);
+	const auto fm = QFontMetrics(font, this);
 	const auto transFont = translationFont();
 	const auto transSkip = st::hoursgramMusicLyricsTranslationSkip + 2;
 	const auto shift = currentScrollTop();
@@ -2364,7 +2390,7 @@ void LyricsView::paintEvent(QPaintEvent *e) {
 				? (textLeft + std::max(0, (available - lineW) / 2))
 				: textLeft;
 			p.setOpacity(0.42 * background);
-			p.setPen(st::windowSubTextFg);
+			p.setPen(inactivePenColor);
 			p.drawText(lineRect, wrapFlags, line.text);
 			if (ratio > 0.001) {
 				p.save();
@@ -2373,15 +2399,15 @@ void LyricsView::paintEvent(QPaintEvent *e) {
 					QRect(lineStartX, top, std::max(0, clipW), line.textHeight),
 					Qt::IntersectClip);
 				p.setOpacity(background);
-				p.setPen(st::windowBoldFg);
+				p.setPen(activePenColor);
 				p.drawText(lineRect, wrapFlags, line.text);
 				p.restore();
 			}
 		} else {
 			p.setOpacity(opacity);
 			p.setPen(anim::color(
-				st::windowSubTextFg,
-				st::windowBoldFg,
+				inactivePenColor,
+				activePenColor,
 				activeness));
 			p.drawText(lineRect, wrapFlags, line.text);
 		}
@@ -2397,7 +2423,7 @@ void LyricsView::paintEvent(QPaintEvent *e) {
 			p.setClipRect(transRect, Qt::IntersectClip);
 			p.setOpacity(opacity * 0.82);
 			p.setFont(transFont);
-			p.setPen(st::windowSubTextFg);
+			p.setPen(inactivePenColor);
 			p.drawText(transRect, wrapFlags, line.translation);
 			p.restore();
 		}
@@ -4410,6 +4436,7 @@ void FillTracks(
 		base::Timer rebuildTimer;
 		Fn<void()> rebuild;
 		int missing = 0;
+		int pendingRequests = 0;
 	};
 	const auto state = body->lifetime().make_state<State>();
 	state->rebuildTimer.setCallback([=] {
@@ -4461,14 +4488,19 @@ void FillTracks(
 				state->tracks.push_back(FromAudio(audio));
 				continue;
 			}
+			if (!track.peerId || track.msgId.bare <= 0) {
+				continue;
+			}
 			++state->missing;
 			const auto id = FullMsgId(track.peerId, track.msgId);
 			if (state->requested.emplace(id).second) {
 				const auto peer = session->data().peer(track.peerId);
+				++state->pendingRequests;
 				session->api().requestMessageData(
 					peer,
 					track.msgId,
 					crl::guard(body, [=] {
+						state->pendingRequests = std::max(0, state->pendingRequests - 1);
 						if (!state->rebuildTimer.isActive()) {
 							state->rebuildTimer.callOnce(80);
 						}
@@ -4476,7 +4508,7 @@ void FillTracks(
 			}
 		}
 		if (state->tracks.empty()) {
-			AddEmptyText(body, state->missing
+			AddEmptyText(body, state->pendingRequests > 0
 				? Tr(
 					"Loading the tracks of this playlist...",
 					"Загружаем треки плейлиста...")
@@ -4547,6 +4579,7 @@ void FillTracks(
 		Artwork artwork;
 		Ui::Animations::Simple breathe;
 		DocumentId lyricsFor = 0;
+		QString lastCustomLyrics;
 		uint64 lyricsGeneration = 0;
 		crl::time durationMs = 0;
 		bool playing = false;
@@ -4738,11 +4771,13 @@ void FillTracks(
 		state->lyricsFor = document ? document->id : DocumentId();
 		const auto generation = ++state->lyricsGeneration;
 		auto loaded = Lyrics();
+		state->lastCustomLyrics.clear();
 		if (document) {
 			const auto custom = PlayerCustomization::Instance().trackCustom(
 				document,
 				TrackPerformer(document),
 				TrackTitle(document));
+			state->lastCustomLyrics = custom.customLyrics;
 			if (!custom.customLyrics.trimmed().isEmpty()) {
 				loaded = ParseLyrics(custom.customLyrics);
 			}
@@ -4866,8 +4901,15 @@ void FillTracks(
 	) | rpl::on_next([=] {
 		cover->update();
 		if (const auto doc = Player()->current(kType).audio()) {
-			state->lyricsFor = 0;
-			reloadLyrics(doc);
+			const auto custom = PlayerCustomization::Instance().trackCustom(
+				doc,
+				TrackPerformer(doc),
+				TrackTitle(doc));
+			if (state->lyricsFor != doc->id
+				|| state->lastCustomLyrics != custom.customLyrics) {
+				state->lyricsFor = 0;
+				reloadLyrics(doc);
+			}
 		}
 	}, raw->lifetime());
 

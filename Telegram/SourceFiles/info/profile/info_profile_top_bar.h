@@ -429,6 +429,8 @@ private:
 		QPointF dragVelocity;
 		float64 grabStrength = 0.;
 		int position = 0;
+		std::optional<bool> inFrontOfAvatar;
+		bool closedCursor = false;
 		base::unique_qptr<Ui::AbstractButton> button;
 	};
 	bool _pinnedToTopGiftsFirstTimeShowed = false;
@@ -452,6 +454,7 @@ private:
 	QString _gifts3dTooltipText;
 	float64 _gifts3dTooltipOpacity = 0.;
 	rpl::lifetime _giftsLoadingLifetime;
+	rpl::lifetime _giftsWatchLifetime;
 
 	QBrush _storyOutlineBrush;
 	std::vector<Ui::OutlineSegment> _storySegments;

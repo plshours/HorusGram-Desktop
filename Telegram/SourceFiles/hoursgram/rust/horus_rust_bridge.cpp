@@ -74,7 +74,10 @@ struct EngineApi {
 };
 
 [[nodiscard]] EngineApi &Api() {
-	static EngineApi api;
+	// Intentionally heap-allocated so horusgram_rs is never unloaded at
+	// process exit while background worker threads (e.g. video blur) may
+	// still be executing inside it.
+	static EngineApi *const api = new EngineApi();
 	static std::once_flag once;
 	std::call_once(once, [] {
 		QStringList candidates;
@@ -105,75 +108,75 @@ struct EngineApi {
 			if (canonical.isEmpty()) {
 				continue;
 			}
-			api.lib.setFileName(canonical);
-			if (!api.lib.load()) {
+			api->lib.setFileName(canonical);
+			if (!api->lib.load()) {
 				continue;
 			}
-			api.abiVersion = reinterpret_cast<AbiVersionFn>(
-				api.lib.resolve("horus_rs_abi_version"));
-			api.blurInPlace = reinterpret_cast<BlurInPlaceFn>(
-				api.lib.resolve("horus_blur_bgra_inplace"));
-			api.prepareGlassBackdrop = reinterpret_cast<PrepareGlassBackdropFn>(
-				api.lib.resolve("horus_prepare_glass_backdrop"));
-			api.renderGlassPanel = reinterpret_cast<RenderGlassPanelFn>(
-				api.lib.resolve("horus_render_glass_panel"));
-			api.extractCoverTint = reinterpret_cast<ExtractCoverTintFn>(
-				api.lib.resolve("horus_extract_cover_tint"));
-			api.computeGiftOrb = reinterpret_cast<ComputeGiftOrbFn>(
-				api.lib.resolve("horus_compute_gift_orb"));
-			api.renderGiftBubble = reinterpret_cast<RenderGiftBubbleFn>(
-				api.lib.resolve("horus_render_gift_bubble"));
-			api.ease = reinterpret_cast<EaseFn>(
-				api.lib.resolve("horus_ease"));
-			api.springStep = reinterpret_cast<SpringStepFn>(
-				api.lib.resolve("horus_spring_step"));
-			api.stepGiftPhysics = reinterpret_cast<StepGiftPhysicsFn>(
-				api.lib.resolve("horus_step_gift_physics"));
-			api.checkDuplicateSend = reinterpret_cast<CheckDuplicateSendFn>(
-				api.lib.resolve("horus_check_duplicate_send"));
-			api.sanitizeOutgoingUtf8 = reinterpret_cast<SanitizeOutgoingUtf8Fn>(
-				api.lib.resolve("horus_sanitize_outgoing_utf8"));
-			api.utf16Len = reinterpret_cast<Utf16LenFn>(
-				api.lib.resolve("horus_utf16_len"));
-			api.webviewSessionOpen = reinterpret_cast<WebviewSessionOpenFn>(
-				api.lib.resolve("horus_webview_session_open"));
-			api.webviewSessionClose = reinterpret_cast<WebviewSessionCloseFn>(
-				api.lib.resolve("horus_webview_session_close"));
-			api.webviewCheckNav = reinterpret_cast<WebviewCheckNavFn>(
-				api.lib.resolve("horus_webview_check_navigation"));
-			api.webviewValidateIpc = reinterpret_cast<WebviewValidateIpcFn>(
-				api.lib.resolve("horus_webview_validate_ipc"));
-			api.webviewMemoryCleanupJs = reinterpret_cast<WebviewGetJsFn>(
-				api.lib.resolve("horus_webview_memory_cleanup_js"));
-			api.webviewGraphiteCssJs = reinterpret_cast<WebviewGetJsFn>(
-				api.lib.resolve("horus_webview_graphite_css_js"));
-			if (api.abiVersion
-				&& api.abiVersion() == 3
-				&& api.blurInPlace
-				&& api.prepareGlassBackdrop
-				&& api.renderGlassPanel
-				&& api.extractCoverTint
-				&& api.computeGiftOrb
-				&& api.renderGiftBubble
-				&& api.ease
-				&& api.springStep
-				&& api.stepGiftPhysics
-				&& api.checkDuplicateSend
-				&& api.sanitizeOutgoingUtf8
-				&& api.utf16Len
-				&& api.webviewSessionOpen
-				&& api.webviewSessionClose
-				&& api.webviewCheckNav
-				&& api.webviewValidateIpc
-				&& api.webviewMemoryCleanupJs
-				&& api.webviewGraphiteCssJs) {
-				api.ready = true;
+			api->abiVersion = reinterpret_cast<AbiVersionFn>(
+				api->lib.resolve("horus_rs_abi_version"));
+			api->blurInPlace = reinterpret_cast<BlurInPlaceFn>(
+				api->lib.resolve("horus_blur_bgra_inplace"));
+			api->prepareGlassBackdrop = reinterpret_cast<PrepareGlassBackdropFn>(
+				api->lib.resolve("horus_prepare_glass_backdrop"));
+			api->renderGlassPanel = reinterpret_cast<RenderGlassPanelFn>(
+				api->lib.resolve("horus_render_glass_panel"));
+			api->extractCoverTint = reinterpret_cast<ExtractCoverTintFn>(
+				api->lib.resolve("horus_extract_cover_tint"));
+			api->computeGiftOrb = reinterpret_cast<ComputeGiftOrbFn>(
+				api->lib.resolve("horus_compute_gift_orb"));
+			api->renderGiftBubble = reinterpret_cast<RenderGiftBubbleFn>(
+				api->lib.resolve("horus_render_gift_bubble"));
+			api->ease = reinterpret_cast<EaseFn>(
+				api->lib.resolve("horus_ease"));
+			api->springStep = reinterpret_cast<SpringStepFn>(
+				api->lib.resolve("horus_spring_step"));
+			api->stepGiftPhysics = reinterpret_cast<StepGiftPhysicsFn>(
+				api->lib.resolve("horus_step_gift_physics"));
+			api->checkDuplicateSend = reinterpret_cast<CheckDuplicateSendFn>(
+				api->lib.resolve("horus_check_duplicate_send"));
+			api->sanitizeOutgoingUtf8 = reinterpret_cast<SanitizeOutgoingUtf8Fn>(
+				api->lib.resolve("horus_sanitize_outgoing_utf8"));
+			api->utf16Len = reinterpret_cast<Utf16LenFn>(
+				api->lib.resolve("horus_utf16_len"));
+			api->webviewSessionOpen = reinterpret_cast<WebviewSessionOpenFn>(
+				api->lib.resolve("horus_webview_session_open"));
+			api->webviewSessionClose = reinterpret_cast<WebviewSessionCloseFn>(
+				api->lib.resolve("horus_webview_session_close"));
+			api->webviewCheckNav = reinterpret_cast<WebviewCheckNavFn>(
+				api->lib.resolve("horus_webview_check_navigation"));
+			api->webviewValidateIpc = reinterpret_cast<WebviewValidateIpcFn>(
+				api->lib.resolve("horus_webview_validate_ipc"));
+			api->webviewMemoryCleanupJs = reinterpret_cast<WebviewGetJsFn>(
+				api->lib.resolve("horus_webview_memory_cleanup_js"));
+			api->webviewGraphiteCssJs = reinterpret_cast<WebviewGetJsFn>(
+				api->lib.resolve("horus_webview_graphite_css_js"));
+			if (api->abiVersion
+				&& api->abiVersion() == 3
+				&& api->blurInPlace
+				&& api->prepareGlassBackdrop
+				&& api->renderGlassPanel
+				&& api->extractCoverTint
+				&& api->computeGiftOrb
+				&& api->renderGiftBubble
+				&& api->ease
+				&& api->springStep
+				&& api->stepGiftPhysics
+				&& api->checkDuplicateSend
+				&& api->sanitizeOutgoingUtf8
+				&& api->utf16Len
+				&& api->webviewSessionOpen
+				&& api->webviewSessionClose
+				&& api->webviewCheckNav
+				&& api->webviewValidateIpc
+				&& api->webviewMemoryCleanupJs
+				&& api->webviewGraphiteCssJs) {
+				api->ready = true;
 				return;
 			}
-			api.lib.unload();
+			api->lib.unload();
 		}
 	});
-	return api;
+	return *api;
 }
 
 } // namespace

@@ -4877,10 +4877,17 @@ void ApiWrap::sendMessage(
 		&& message.action.history
 		&& !message.textWithTags.text.isEmpty()) {
 		if (message.textWithTags.tags.isEmpty()) {
-			HoursGram::Rust::SanitizeOutgoingText(message.textWithTags.text);
+			auto sanitized = message.textWithTags.text;
+			if (HoursGram::Rust::SanitizeOutgoingText(sanitized)
+				&& !sanitized.trimmed().isEmpty()) {
+				message.textWithTags.text = std::move(sanitized);
+			}
 		}
+		const auto dedupScope = uint64_t(message.action.history->peer->id.value)
+			^ (uint64_t(message.action.replyTo.topicRootId.bare) << 21)
+			^ (uint64_t(message.action.replyTo.messageId.msg.bare) << 37);
 		if (HoursGram::Rust::CheckDuplicateSend(
-				message.action.history->peer->id.value,
+				dedupScope ? dedupScope : uint64_t(message.action.history->peer->id.value),
 				message.textWithTags.text,
 				int64_t(crl::now()))) {
 			return;

@@ -10,6 +10,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_common.h"
 #include "apiwrap.h"
 #include "core/file_utilities.h"
+#include "data/data_peer.h"
+#include "data/data_session.h"
 #include "ffmpeg/ffmpeg_bytes_io_wrap.h"
 #include "ffmpeg/ffmpeg_utility.h"
 #include "history/history.h"
@@ -578,6 +580,7 @@ void SendRoundFromFile(
 				return;
 			}
 			const auto path = result.paths.front();
+			const auto peerId = history->peer->id;
 			controller->showToast(Tr(
 				"Making a round video...",
 				"Делаю кружок..."));
@@ -597,13 +600,15 @@ void SendRoundFromFile(
 									: converted.error));
 						return;
 					}
-					history->session().api().sendVoiceMessage(
+					const auto targetHistory = strong->session().data().history(
+						peerId);
+					strong->session().api().sendVoiceMessage(
 						converted.content,
 						VoiceWaveform(),
 						converted.duration,
 						true,
 						nullptr,
-						Api::SendAction(history));
+						Api::SendAction(targetHistory));
 				});
 			});
 		}));

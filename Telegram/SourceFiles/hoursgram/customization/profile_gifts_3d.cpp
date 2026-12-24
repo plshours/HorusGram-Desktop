@@ -269,6 +269,8 @@ void PaintGiftBubble3D(
 				pixelSide,
 				pixelSide,
 				QImage::Format_ARGB32_Premultiplied);
+		} else {
+			rustBuf.detach();
 		}
 		if (HoursGram::Rust::RenderGiftBubble(
 				rustBuf,

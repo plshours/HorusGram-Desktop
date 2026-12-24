@@ -24,6 +24,8 @@
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
+#include <QtCore/QPointer>
+#include <QtCore/QSaveFile>
 #include <QtGui/QtEvents>
 
 namespace HoursGram::Chats {
@@ -99,9 +101,10 @@ void Save() {
 	auto root = QJsonObject();
 	root.insert(u"enabled"_q, state.enabled.current());
 	root.insert(u"accounts"_q, accounts);
-	auto file = QFile(Path());
+	auto file = QSaveFile(Path());
 	if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
 		file.write(QJsonDocument(root).toJson(QJsonDocument::Compact));
+		file.commit();
 	}
 }
 
@@ -122,7 +125,7 @@ public:
 		QPixmap was,
 		bool toRight)
 	: RpWidget(parent)
-	, _main(main)
+	, _main(main.get())
 	, _was(std::move(was))
 	, _toRight(toRight) {
 		setAttribute(Qt::WA_TransparentForMouseEvents);
@@ -132,9 +135,14 @@ public:
 	}
 
 	void start() {
-		Ui::SendPendingMoveResizeEvents(_main);
-		setGeometry(_main->geometry());
-		_now = Ui::GrabWidget(_main);
+		const auto main = _main.data();
+		if (!main) {
+			deleteLater();
+			return;
+		}
+		Ui::SendPendingMoveResizeEvents(main);
+		setGeometry(main->geometry());
+		_now = Ui::GrabWidget(main);
 		_animation.start([=] {
 			update();
 			if (!_animation.animating()) {
@@ -160,7 +168,7 @@ protected:
 	}
 
 private:
-	const not_null<QWidget*> _main;
+	QPointer<QWidget> _main;
 	const QPixmap _was;
 	QPixmap _now;
 	const bool _toRight = false;
@@ -275,7 +283,11 @@ void TabsBar::load() {
 	}
 	auto used = uint64(0);
 	for (const auto &saved : i->second) {
-		const auto peer = session->data().peer(PeerId(saved.peer));
+		const auto peerId = PeerId(saved.peer);
+		if (!peerId) {
+			continue;
+		}
+		const auto peer = session->data().peer(peerId);
 		if (ranges::contains(_tabs, peer, &Tab::peer)) {
 			continue;
 		}
@@ -357,7 +369,8 @@ void TabsBar::activate(int index) {
 	}) - begin(_tabs));
 	const auto smooth = !_main->isHidden()
 		&& _main->width() > 0
-		&& _main->height() > 0;
+		&& _main->height() > 0
+		&& !anim::Disabled();
 	const auto overlay = smooth
 		? Ui::CreateChild<SwitchOverlay>(
 			_main->parentWidget(),

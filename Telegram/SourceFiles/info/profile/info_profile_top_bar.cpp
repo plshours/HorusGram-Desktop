@@ -680,6 +680,7 @@ TopBar::TopBar(
 		windowActiveValue() | rpl::to_empty,
 		descriptor.controller->gifPauseLevelChanged()
 	) | rpl::on_next([=] {
+		syncGifts3dAnimation();
 		update();
 	}, lifetime());
 
@@ -757,6 +758,14 @@ TopBar::TopBar(
 	}, lifetime());
 	shownValue() | rpl::on_next([=] {
 		syncGifts3dAnimation();
+	}, lifetime());
+	events() | rpl::on_next([=](not_null<QEvent*> e) {
+		const auto type = e->type();
+		if (type == QEvent::Show
+			|| type == QEvent::WindowActivate
+			|| type == QEvent::ShowToParent) {
+			syncGifts3dAnimation();
+		}
 	}, lifetime());
 
 	if (_forumButton) {
@@ -3116,6 +3125,7 @@ void TopBar::updateGiftButtonsGeometry(
 	}
 	if (use3dGiftsOrbit()) {
 		const auto count = int(_pinnedToTopGifts.size());
+		auto zOrderChanged = false;
 		for (auto i = 0; i < count; ++i) {
 			auto &gift = _pinnedToTopGifts[i];
 			if (!gift.button) {
@@ -3139,36 +3149,49 @@ void TopBar::updateGiftButtonsGeometry(
 				int(std::lround(orb.center.y())) - r,
 				r * 2,
 				r * 2);
-			gift.button->setGeometry(buttonRect);
-			gift.button->setCursor((_gifts3dDragging
-				&& (_gifts3dDraggedGiftIndex == i || _gifts3dDraggedGiftIndex < 0))
-				? Qt::ClosedHandCursor
-				: Qt::OpenHandCursor);
-			if (_userpicButton) {
-				if (orb.z < 0.) {
+			if (gift.button->geometry() != buttonRect) {
+				gift.button->setGeometry(buttonRect);
+			}
+			const auto wantClosed = _gifts3dDragging
+				&& (_gifts3dDraggedGiftIndex == i || _gifts3dDraggedGiftIndex < 0);
+			if (gift.closedCursor != wantClosed || !gift.inFrontOfAvatar.has_value()) {
+				gift.closedCursor = wantClosed;
+				gift.button->setCursor(wantClosed
+					? Qt::ClosedHandCursor
+					: Qt::OpenHandCursor);
+			}
+			const auto inFront = (orb.z >= 0.);
+			if (_userpicButton
+				&& (!gift.inFrontOfAvatar.has_value()
+					|| *gift.inFrontOfAvatar != inFront)) {
+				gift.inFrontOfAvatar = inFront;
+				zOrderChanged = true;
+				if (!inFront) {
 					gift.button->stackUnder(_userpicButton.get());
 				} else {
 					gift.button->raise();
 				}
 			}
 		}
-		if (_back) {
-			_back->raise();
-		}
-		if (_close) {
-			_close->raise();
-		}
-		if (_tabMenuToggle) {
-			_tabMenuToggle->raise();
-		}
-		if (_tabSearchToggle) {
-			_tabSearchToggle->raise();
-		}
-		if (_tabGroupToggle) {
-			_tabGroupToggle->raise();
-		}
-		if (_gifts3dTooltip && !_gifts3dTooltip->isHidden()) {
-			_gifts3dTooltip->raise();
+		if (zOrderChanged) {
+			if (_back) {
+				_back->raise();
+			}
+			if (_close) {
+				_close->raise();
+			}
+			if (_tabMenuToggle) {
+				_tabMenuToggle->raise();
+			}
+			if (_tabSearchToggle) {
+				_tabSearchToggle->raise();
+			}
+			if (_tabGroupToggle) {
+				_tabGroupToggle->raise();
+			}
+			if (_gifts3dTooltip && !_gifts3dTooltip->isHidden()) {
+				_gifts3dTooltip->raise();
+			}
 		}
 		return;
 	}
@@ -3892,6 +3915,7 @@ void TopBar::setupPinnedToTopGifts(
 				showGifts(gifts, std::move(local));
 			}));
 	});
+	_giftsWatchLifetime.destroy();
 	_peer->session().recentSharedGifts().request(_peer, requestDone, true);
 	if (_peer->isUser()) {
 		_peer->session().changes().peerFlagsValue(
@@ -3899,14 +3923,7 @@ void TopBar::setupPinnedToTopGifts(
 			Data::PeerUpdate::Flag::About | Data::PeerUpdate::Flag::FullInfo
 		) | rpl::skip(1) | rpl::on_next([=] {
 			_peer->session().recentSharedGifts().request(_peer, requestDone, true);
-		}, lifetime());
-	}
-	if (_peer->isSelf()) {
-		AyuSettings::getInstance().localOwnedGiftsValue(
-			_peer->session().userId().bare
-		) | rpl::skip(1) | rpl::on_next([=] {
-			_peer->session().recentSharedGifts().request(_peer, requestDone, true);
-		}, lifetime());
+		}, _giftsWatchLifetime);
 	}
 }
 
@@ -4042,6 +4059,10 @@ void TopBar::setupNewGifts(
 			_gifts3dDragging = false;
 			_gifts3dDraggedGiftIndex = -1;
 			unsetCursor();
+			for (auto &entry : _pinnedToTopGifts) {
+				entry.hoverAmount = 0.;
+				entry.grabStrength = 0.;
+			}
 			if (_gifts3dTooltip) {
 				_gifts3dTooltip->hide();
 			}

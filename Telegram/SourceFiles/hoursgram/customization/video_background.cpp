@@ -16,11 +16,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/image/image_prepare.h"
 #include "window/window_session_controller.h"
 
+#include <QtCore/QCoreApplication>
 #include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
+#include <QtCore/QSaveFile>
 #include <QtGui/QGuiApplication>
 #include <QtGui/QPainter>
 #include <QtGui/QTransform>
@@ -328,6 +330,7 @@ private:
 	bool _decoding = false;
 	crl::time _lastPaint = 0;
 	rpl::event_stream<> _repaints;
+	std::shared_ptr<bool> _alive = std::make_shared<bool>(true);
 
 };
 
@@ -366,9 +369,10 @@ void Player::save() const {
 	root.insert(u"video"_q, _video);
 	root.insert(u"blur"_q, _blur);
 	root.insert(u"dim"_q, _dim);
-	auto file = QFile(folder() + u"settings.json"_q);
+	auto file = QSaveFile(folder() + u"settings.json"_q);
 	if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
 		file.write(QJsonDocument(root).toJson(QJsonDocument::Compact));
+		file.commit();
 	}
 }
 
@@ -397,7 +401,7 @@ void Player::stop() {
 }
 
 void Player::tick() {
-	if (!_decoder || _decoding) {
+	if (!_decoder || _decoding || QCoreApplication::closingDown()) {
 		return;
 	}
 	// Not while the client is in the background or no chat is shown, but
@@ -415,11 +419,17 @@ void Player::tick() {
 	const auto decoder = _decoder;
 	const auto generation = _generation;
 	const auto blur = _blur;
-	// The players live as long as the application, so `this` stays.
+	const auto alive = std::weak_ptr<bool>(_alive);
 	const auto that = this;
 	crl::async([=] {
+		if (!alive.lock() || QCoreApplication::closingDown()) {
+			return;
+		}
 		auto frame = decoder->next(blur);
 		crl::on_main([=, frame = std::move(frame)] {
+			if (!alive.lock() || QCoreApplication::closingDown()) {
+				return;
+			}
 			auto &player = *that;
 			if (player._generation != generation) {
 				return;
@@ -656,6 +666,7 @@ public:
 		return _decoder != nullptr;
 	}
 	[[nodiscard]] const QImage &frame() const {
+		_lastAccess = crl::now();
 		return _frame;
 	}
 	[[nodiscard]] rpl::producer<> updates() const {
@@ -669,6 +680,7 @@ private:
 	QImage _frame;
 	base::Timer _timer;
 	bool _decoding = false;
+	mutable crl::time _lastAccess = 0;
 	rpl::event_stream<> _updates;
 	// Frames decoded after the loop is gone are dropped.
 	std::shared_ptr<bool> _alive = std::make_shared<bool>(true);
@@ -676,7 +688,8 @@ private:
 };
 
 MediaLoop::Private::Private(QString path)
-: _timer([=] { tick(); }) {
+: _timer([=] { tick(); })
+, _lastAccess(crl::now()) {
 	auto decoder = std::make_shared<Decoder>(std::move(path));
 	if (!decoder->open()) {
 		return;
@@ -689,12 +702,13 @@ MediaLoop::Private::Private(QString path)
 }
 
 void MediaLoop::Private::tick() {
-	if (!_decoder || _decoding) {
+	if (!_decoder || _decoding || QCoreApplication::closingDown()) {
 		return;
 	} else if (_decoder->still() && !_frame.isNull()) {
 		return;
 	} else if (!_frame.isNull()
-		&& QGuiApplication::applicationState() != Qt::ApplicationActive) {
+		&& ((QGuiApplication::applicationState() != Qt::ApplicationActive)
+			|| (crl::now() - _lastAccess > kIdleAfter))) {
 		return;
 	}
 	_decoding = true;

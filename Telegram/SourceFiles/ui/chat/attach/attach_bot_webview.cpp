@@ -1232,6 +1232,11 @@ Panel::WebviewWithLifetime::WebviewWithLifetime(
 }
 
 Panel::WebviewWithLifetime::~WebviewWithLifetime() {
+	window.setMessageHandler(Fn<void(Webview::Message)>());
+	window.setNavigationPolicyHandler([](const QString &uri, bool) {
+		return uri == u"about:blank"_q;
+	});
+	window.setNavigationDoneHandler(nullptr);
 	if (window.widget()) {
 		if (const auto cleanupJs = HoursGram::Rust::WebviewMemoryCleanupJs();
 				!cleanupJs.isEmpty()) {

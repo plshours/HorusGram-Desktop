@@ -35,6 +35,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtCore/QFileInfo>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
+#include <QtCore/QPointer>
 #include <QtCore/QSaveFile>
 #include <QtGui/QColor>
 
@@ -335,8 +336,7 @@ void PlayerCustomization::setSettings(const PlayerLookSettings &next) {
 		_settings.bgColor = u"#0F1014"_q;
 	}
 	if (_settings.bgMode == PlayerBgMode::Media
-		&& (_settings.bgMediaPath.isEmpty()
-			|| !QFileInfo::exists(_settings.bgMediaPath))) {
+		&& !IsInsideStoreRoot(_settings.bgMediaPath)) {
 		_settings.bgMode = PlayerBgMode::Adaptive;
 	}
 	save();
@@ -348,12 +348,13 @@ bool PlayerCustomization::setBackgroundMedia(const QString &sourcePath) {
 	if (suffix.isEmpty()) {
 		return false;
 	}
-	if (!_settings.bgMediaPath.isEmpty()) {
-		SafeRemoveStoreFile(_settings.bgMediaPath);
-	}
+	const auto prevPath = _settings.bgMediaPath;
 	const auto dest = StoreRoot() + u"player_bg."_q + suffix;
 	if (!CopyLocalMediaFile(sourcePath, dest)) {
 		return false;
+	}
+	if (!prevPath.isEmpty() && prevPath != dest) {
+		SafeRemoveStoreFile(prevPath);
 	}
 	_settings.bgMediaPath = dest;
 	_settings.bgMode = PlayerBgMode::Media;
@@ -543,6 +544,7 @@ rpl::producer<> PlayerCustomization::changes() const {
 void ShowPlayerSettingsBox(
 		std::shared_ptr<Ui::Show> show,
 		not_null<QWidget*> fileParent) {
+	const auto safeParent = QPointer<QWidget>(fileParent.get());
 	show->showBox(Box([=](not_null<Ui::GenericBox*> box) {
 		box->setTitle(rpl::single(Tr(
 			"Player Customization",
@@ -615,7 +617,7 @@ void ShowPlayerSettingsBox(
 			Tr("Choose custom photo or video background...", "Выбрать фото или видео для фона..."),
 			[=] {
 				FileDialog::GetOpenPath(
-					fileParent.get(),
+					safeParent ? safeParent.data() : box.get(),
 					Tr("Choose player background", "Выберите фон плеера"),
 					MediaFilterAll(),
 					crl::guard(box, [=](FileDialog::OpenResult &&result) {
@@ -715,12 +717,17 @@ void ShowPlayerSettingsBox(
 				slider->width(),
 				st::localStorageLimitSlider.seekSize.height());
 			const auto span = std::max(1, maxVal - minVal);
+			const auto lastVal = std::make_shared<int>(initial);
 			slider->setValue(float64(initial - minVal) / span);
 			slider->setChangeProgressCallback([=](float64 value) {
 				const auto v = std::clamp(
 					minVal + int(std::lround(value * span)),
 					minVal,
 					maxVal);
+				if (*lastVal == v) {
+					return;
+				}
+				*lastVal = v;
 				label->setText(title + u": "_q + QString::number(v) + unit);
 				onChange(v);
 			});
@@ -813,6 +820,7 @@ void ShowTrackCustomizeBox(
 		QueueTrack track,
 		QString currentLyricsText,
 		Fn<void()> onUpdated) {
+	const auto safeParent = QPointer<QWidget>(fileParent.get());
 	show->showBox(Box([=](not_null<Ui::GenericBox*> box) {
 		box->setTitle(rpl::single(Tr(
 			"Customize Track",
@@ -879,7 +887,7 @@ void ShowTrackCustomizeBox(
 			Tr("Set custom photo cover...", "Поставить свою фото-обложку..."),
 			[=] {
 				FileDialog::GetOpenPath(
-					fileParent.get(),
+					safeParent ? safeParent.data() : box.get(),
 					Tr("Choose cover image", "Выберите обложку трека"),
 					ImageFilterOnly(),
 					crl::guard(box, [=](FileDialog::OpenResult &&result) {
@@ -908,7 +916,7 @@ void ShowTrackCustomizeBox(
 			Tr("Set video / GIF instead of cover...", "Поставить видео / GIF вместо обложки..."),
 			[=] {
 				FileDialog::GetOpenPath(
-					fileParent.get(),
+					safeParent ? safeParent.data() : box.get(),
 					Tr("Choose video cover", "Выберите видео вместо обложки"),
 					VideoFilterOnly(),
 					crl::guard(box, [=](FileDialog::OpenResult &&result) {
@@ -979,7 +987,7 @@ void ShowTrackCustomizeBox(
 			Tr("Import lyrics from .lrc / .txt file...", "Загрузить текст из файла .lrc / .txt..."),
 			[=] {
 				FileDialog::GetOpenPath(
-					fileParent.get(),
+					safeParent ? safeParent.data() : box.get(),
 					tr::hoursgram_LyricsAttach(tr::now),
 					tr::hoursgram_LyricsFilter(tr::now),
 					crl::guard(box, [=](FileDialog::OpenResult &&result) {
