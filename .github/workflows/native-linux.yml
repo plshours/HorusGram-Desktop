@@ -44,11 +44,23 @@ jobs:
           sudo systemctl start docker
           df -h / /mnt
 
-      - name: Check out source and submodules
+      - name: Check out source
         uses: actions/checkout@v7
         with:
           fetch-depth: 1
-          submodules: recursive
+          submodules: false
+
+      - name: Init submodules with retry (handles transient GitLab 503)
+        run: |
+          for attempt in 1 2 3 4; do
+            echo "Submodule sync attempt $attempt..."
+            if git submodule update --init --recursive --depth 1; then
+              exit 0
+            fi
+            echo "Submodule fetch failed (attempt $attempt), retrying in 15s..."
+            sleep 15
+          done
+          git submodule update --init --recursive
 
       - name: Apply HorusGram rounded buttons
         shell: pwsh
