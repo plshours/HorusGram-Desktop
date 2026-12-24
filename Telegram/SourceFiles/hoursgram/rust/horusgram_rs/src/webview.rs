@@ -141,10 +141,15 @@ pub fn check_navigation(session_id: u64, url: &str, is_external_link: bool) -> b
         }
         let after_slashes = &rest[2..];
         let auth_end = after_slashes
-            .find(|c| c == '/' || c == '?' || c == '#')
+            .find(|c| c == '/' || c == '?' || c == '#' || c == '\\')
             .unwrap_or(after_slashes.len());
         let authority = &after_slashes[..auth_end];
-        if authority.is_empty() {
+        // Reject backslash authority confusion (`https://evil.com\@bank.com` or `https://127.0.0.1\x`).
+        if authority.is_empty() || after_slashes[..auth_end].contains('\\') {
+            record_blocked_nav(session_id);
+            return false;
+        }
+        if after_slashes.as_bytes().get(auth_end) == Some(&b'\\') {
             record_blocked_nav(session_id);
             return false;
         }
@@ -153,8 +158,8 @@ pub fn check_navigation(session_id: u64, url: &str, is_external_link: bool) -> b
             record_blocked_nav(session_id);
             return false;
         }
-        // Extract host (strip port, preserve IPv6 brackets).
-        let host = if authority.starts_with('[') {
+        // Extract host (strip port, preserve IPv6 brackets, strip trailing DNS dot).
+        let raw_host = if authority.starts_with('[') {
             authority
                 .find(']')
                 .map(|end| &authority[..=end])
@@ -162,21 +167,89 @@ pub fn check_navigation(session_id: u64, url: &str, is_external_link: bool) -> b
         } else {
             authority.split(':').next().unwrap_or(authority)
         };
-        // Block cloud-metadata & loopback SSRF pivots from external links.
+        let host = raw_host.trim_end_matches('.');
+        if host.is_empty() {
+            record_blocked_nav(session_id);
+            return false;
+        }
+        // Always block cloud metadata endpoints (even on internal navigation).
         if host == "169.254.169.254"
+            || host.starts_with("169.254.")
             || host == "metadata.google.internal"
-            || (is_external_link
-                && (host == "localhost"
-                    || host == "127.0.0.1"
-                    || host == "0.0.0.0"
-                    || host == "[::1]"))
+            || host == "metadata.goog"
         {
+            record_blocked_nav(session_id);
+            return false;
+        }
+        // Block loopback, local mDNS, IPv6-mapped loopback/private, and obfuscated integer/hex/octal IPs on external links.
+        if is_external_link && is_local_or_obfuscated_host(host) {
             record_blocked_nav(session_id);
             return false;
         }
     }
 
     true
+}
+
+fn is_local_or_obfuscated_host(host: &str) -> bool {
+    if host == "localhost"
+        || host.ends_with(".localhost")
+        || host.ends_with(".local")
+        || host.starts_with("127.")
+        || host.starts_with("0.")
+        || host == "0"
+    {
+        return true;
+    }
+    // IPv6 loopback, mapped IPv4 (`::ffff:127.0.0.1`), link-local (`fe80:`), ULA (`fc`/`fd`).
+    if host.starts_with('[') && host.ends_with(']') {
+        let inner = &host[1..host.len() - 1];
+        if inner == "::1"
+            || inner == "::"
+            || inner == "0:0:0:0:0:0:0:1"
+            || inner.starts_with("::ffff:")
+            || inner.starts_with("0:0:0:0:0:ffff:")
+            || inner.starts_with("fe80:")
+            || inner.starts_with("fc")
+            || inner.starts_with("fd")
+        {
+            return true;
+        }
+    }
+    // Pure decimal / hex single-label IP obfuscation (e.g. `2130706433`, `0x7f000001`).
+    if !host.contains('.') {
+        if host.starts_with("0x") || host.bytes().all(|b| b.is_ascii_digit()) {
+            return true;
+        }
+    } else {
+        // Dotted octal/hex IPv4 obfuscation (e.g. `0177.0.0.1`, `0x7f.0.0.1`).
+        let mut all_numeric_parts = true;
+        let mut has_obfuscated_radix = false;
+        for part in host.split('.') {
+            if part.is_empty() {
+                all_numeric_parts = false;
+                break;
+            }
+            if part.starts_with("0x")
+                && part.len() > 2
+                && part[2..].bytes().all(|b| b.is_ascii_hexdigit())
+            {
+                has_obfuscated_radix = true;
+            } else if part.len() > 1
+                && part.starts_with('0')
+                && part.bytes().all(|b| matches!(b, b'0'..=b'7'))
+            {
+                has_obfuscated_radix = true;
+            } else if !part.bytes().all(|b| b.is_ascii_digit()) {
+                all_numeric_parts = false;
+                break;
+            }
+        }
+        if all_numeric_parts && has_obfuscated_radix {
+            return true;
+        }
+    }
+    false
 }
 
 fn record_blocked_nav(session_id: u64) {

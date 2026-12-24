@@ -10,6 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtCore/QByteArray>
 #include <QtCore/QCoreApplication>
 #include <QtCore/QDir>
+#include <QtCore/QFileInfo>
 #include <QtCore/QLibrary>
 #include <QtCore/QStringList>
 
@@ -81,6 +82,8 @@ struct EngineApi {
 			Q_UNUSED(app);
 			const auto appDir = QCoreApplication::applicationDirPath();
 #if defined(Q_OS_WIN)
+			// Only load from the executable's own directory to prevent DLL hijacking
+			// from %CD% (e.g. Downloads) or untrusted %PATH% entries.
 			candidates << (appDir + QStringLiteral("/horusgram_rs.dll"));
 #elif defined(Q_OS_MAC)
 			candidates << (appDir + QStringLiteral("/../Frameworks/libhorusgram_rs.dylib"));
@@ -92,10 +95,17 @@ struct EngineApi {
 			candidates << QStringLiteral("/usr/local/lib/libhorusgram_rs.so");
 #endif
 		}
-		candidates << QStringLiteral("horusgram_rs");
 
 		for (const auto &path : candidates) {
-			api.lib.setFileName(path);
+			const auto info = QFileInfo(path);
+			if (!info.exists() || !info.isFile() || info.isSymLink()) {
+				continue;
+			}
+			const auto canonical = info.canonicalFilePath();
+			if (canonical.isEmpty()) {
+				continue;
+			}
+			api.lib.setFileName(canonical);
 			if (!api.lib.load()) {
 				continue;
 			}

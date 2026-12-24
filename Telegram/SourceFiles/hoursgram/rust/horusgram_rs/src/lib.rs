@@ -12,6 +12,32 @@ pub mod webview;
 use anim::{HorusGiftPhysicsState, HorusSpringState};
 use bubble3d::HorusGiftOrbLayout;
 
+const MAX_IMAGE_DIM: usize = 8192;
+const MAX_UTF8_BYTES: usize = 1024 * 1024;
+
+#[inline]
+fn checked_rgba_buffer(
+    width: i32,
+    height: i32,
+    stride: i32,
+) -> Option<(usize, usize, usize, usize)> {
+    if width <= 0 || height <= 0 || stride <= 0 {
+        return None;
+    }
+    let w = width as usize;
+    let h = height as usize;
+    let s = stride as usize;
+    if w > MAX_IMAGE_DIM || h > MAX_IMAGE_DIM {
+        return None;
+    }
+    let row_bytes = w.checked_mul(4)?;
+    if s < row_bytes || s > MAX_IMAGE_DIM * 8 {
+        return None;
+    }
+    let len = (h - 1).checked_mul(s)?.checked_add(row_bytes)?;
+    Some((w, h, s, len))
+}
+
 /// ABI version checked by C++ bridge on startup.
 #[no_mangle]
 pub extern "C" fn horus_rs_abi_version() -> u32 {
@@ -27,18 +53,15 @@ pub unsafe extern "C" fn horus_blur_bgra_inplace(
     stride: i32,
     radius: i32,
 ) -> i32 {
-    if data.is_null() || width <= 0 || height <= 0 || stride < width * 4 || radius <= 0 {
+    if data.is_null() || radius <= 0 {
         return 0;
     }
-    let w = width as usize;
-    let h = height as usize;
-    let s = stride as usize;
-    let len = match (h - 1).checked_mul(s).and_then(|v| v.checked_add(w * 4)) {
+    let (w, h, s, len) = match checked_rgba_buffer(width, height, stride) {
         Some(v) => v,
         None => return 0,
     };
     let slice = std::slice::from_raw_parts_mut(data, len);
-    if blur::blur_bgra_inplace(slice, w, h, s, radius as usize) {
+    if blur::blur_bgra_inplace(slice, w, h, s, (radius as usize).min(64)) {
         1
     } else {
         0
@@ -55,18 +78,22 @@ pub unsafe extern "C" fn horus_prepare_glass_backdrop(
     saturation: f32,
     blur_radius: i32,
 ) -> i32 {
-    if data.is_null() || width <= 0 || height <= 0 || stride < width * 4 {
+    if data.is_null() {
         return 0;
     }
-    let w = width as usize;
-    let h = height as usize;
-    let s = stride as usize;
-    let len = match (h - 1).checked_mul(s).and_then(|v| v.checked_add(w * 4)) {
+    let (w, h, s, len) = match checked_rgba_buffer(width, height, stride) {
         Some(v) => v,
         None => return 0,
     };
     let slice = std::slice::from_raw_parts_mut(data, len);
-    if glass::prepare_glass_backdrop(slice, w, h, s, saturation, blur_radius.max(0) as usize) {
+    if glass::prepare_glass_backdrop(
+        slice,
+        w,
+        h,
+        s,
+        saturation,
+        (blur_radius.max(0) as usize).min(64),
+    ) {
         1
     } else {
         0
@@ -85,13 +112,10 @@ pub unsafe extern "C" fn horus_render_glass_panel(
     strength: f32,
     border_px: f32,
 ) -> i32 {
-    if out.is_null() || width <= 0 || height <= 0 || stride < width * 4 {
+    if out.is_null() {
         return 0;
     }
-    let w = width as usize;
-    let h = height as usize;
-    let s = stride as usize;
-    let len = match (h - 1).checked_mul(s).and_then(|v| v.checked_add(w * 4)) {
+    let (w, h, s, len) = match checked_rgba_buffer(width, height, stride) {
         Some(v) => v,
         None => return 0,
     };
@@ -111,13 +135,10 @@ pub unsafe extern "C" fn horus_extract_cover_tint(
     height: i32,
     stride: i32,
 ) -> u32 {
-    if data.is_null() || width <= 0 || height <= 0 || stride < width * 4 {
+    if data.is_null() {
         return 0;
     }
-    let w = width as usize;
-    let h = height as usize;
-    let s = stride as usize;
-    let len = match (h - 1).checked_mul(s).and_then(|v| v.checked_add(w * 4)) {
+    let (w, h, s, len) = match checked_rgba_buffer(width, height, stride) {
         Some(v) => v,
         None => return 0,
     };
@@ -179,13 +200,10 @@ pub unsafe extern "C" fn horus_render_gift_bubble(
     edge_argb: u32,
     has_gift_bg: i32,
 ) -> i32 {
-    if out.is_null() || width <= 0 || height <= 0 || stride < width * 4 {
+    if out.is_null() {
         return 0;
     }
-    let w = width as usize;
-    let h = height as usize;
-    let s = stride as usize;
-    let len = match (h - 1).checked_mul(s).and_then(|v| v.checked_add(w * 4)) {
+    let (w, h, s, len) = match checked_rgba_buffer(width, height, stride) {
         Some(v) => v,
         None => return 0,
     };
@@ -265,7 +283,7 @@ pub unsafe extern "C" fn horus_check_duplicate_send(
     utf8_len: i32,
     now_ms: i64,
 ) -> i32 {
-    if utf8_ptr.is_null() || utf8_len <= 0 {
+    if utf8_ptr.is_null() || utf8_len <= 0 || utf8_len as usize > MAX_UTF8_BYTES {
         return 0;
     }
     let slice = std::slice::from_raw_parts(utf8_ptr, utf8_len as usize);
@@ -285,7 +303,12 @@ pub unsafe extern "C" fn horus_sanitize_outgoing_utf8(
     out_ptr: *mut u8,
     out_cap: i32,
 ) -> i32 {
-    if in_ptr.is_null() || in_len <= 0 || out_ptr.is_null() || out_cap < in_len {
+    if in_ptr.is_null()
+        || in_len <= 0
+        || in_len as usize > MAX_UTF8_BYTES
+        || out_ptr.is_null()
+        || out_cap < in_len
+    {
         return -1;
     }
     let bytes = std::slice::from_raw_parts(in_ptr, in_len as usize);
@@ -303,7 +326,7 @@ pub unsafe extern "C" fn horus_sanitize_outgoing_utf8(
 /// Counts exact Telegram UTF-16 code units in UTF-8 text.
 #[no_mangle]
 pub unsafe extern "C" fn horus_utf16_len(utf8_ptr: *const u8, utf8_len: i32) -> i32 {
-    if utf8_ptr.is_null() || utf8_len <= 0 {
+    if utf8_ptr.is_null() || utf8_len <= 0 || utf8_len as usize > MAX_UTF8_BYTES {
         return 0;
     }
     let bytes = std::slice::from_raw_parts(utf8_ptr, utf8_len as usize);
@@ -531,6 +554,16 @@ mod tests {
         assert!(!webview::check_navigation(sid, "https://user:pass@evil.com/", true));
         assert!(!webview::check_navigation(sid, "http://169.254.169.254/latest/meta-data", false));
         assert!(!webview::check_navigation(sid, "ms-msdt:/id", true));
+        // Obfuscated SSRF & authority confusion bypass attempts must all be blocked.
+        assert!(!webview::check_navigation(sid, "http://2130706433/", true));
+        assert!(!webview::check_navigation(sid, "http://0x7f000001/", true));
+        assert!(!webview::check_navigation(sid, "http://0177.0.0.1/", true));
+        assert!(!webview::check_navigation(sid, "http://[::ffff:127.0.0.1]/", true));
+        assert!(!webview::check_navigation(sid, "http://sub.localhost./", true));
+        assert!(!webview::check_navigation(sid, "https://127.0.0.1\\@trusted.com", true));
+        // Overflow-guarded FFI dimensions must be rejected safely.
+        assert!(checked_rgba_buffer(0x4000_0000, 10, 100).is_none());
+        assert!(checked_rgba_buffer(10000, 10000, 40000).is_none());
 
         assert_eq!(webview::validate_ipc(sid, br#"["web_app_ready",{}]"#, 1010), 0);
         // Deep JSON nesting bomb (>32) must be rejected.

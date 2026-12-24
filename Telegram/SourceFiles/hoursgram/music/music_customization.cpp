@@ -35,6 +35,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtCore/QFileInfo>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
+#include <QtCore/QSaveFile>
 #include <QtGui/QColor>
 
 #include <algorithm>
@@ -71,6 +72,35 @@ constexpr auto kMaxLyricsBytes = qint64(1024) * 1024;
 	return kAllowed.contains(suffix) ? suffix : QString();
 }
 
+[[nodiscard]] bool IsInsideStoreRoot(const QString &path) {
+	if (path.isEmpty()) {
+		return false;
+	}
+	const auto info = QFileInfo(path);
+	if (!info.exists() || !info.isFile() || info.isSymLink()) {
+		return false;
+	}
+	const auto rootCanon = QDir(StoreRoot()).canonicalPath();
+	const auto fileCanon = info.canonicalFilePath();
+	if (rootCanon.isEmpty() || fileCanon.isEmpty()) {
+		return false;
+	}
+	const auto prefix = rootCanon.endsWith(QLatin1Char('/'))
+		? rootCanon
+		: (rootCanon + QLatin1Char('/'));
+#if defined(Q_OS_WIN)
+	return fileCanon.startsWith(prefix, Qt::CaseInsensitive);
+#else
+	return fileCanon.startsWith(prefix, Qt::CaseSensitive);
+#endif
+}
+
+void SafeRemoveStoreFile(const QString &path) {
+	if (IsInsideStoreRoot(path)) {
+		QFile::remove(path);
+	}
+}
+
 [[nodiscard]] bool CopyLocalMediaFile(
 		const QString &sourcePath,
 		const QString &destPath) {
@@ -78,15 +108,23 @@ constexpr auto kMaxLyricsBytes = qint64(1024) * 1024;
 		return false;
 	}
 	const auto info = QFileInfo(sourcePath);
-	if (!info.exists() || !info.isFile() || info.size() <= 0 || info.size() > kMaxMediaBytes) {
+	if (!info.exists()
+		|| !info.isFile()
+		|| info.isSymLink()
+		|| info.size() <= 0
+		|| info.size() > kMaxMediaBytes) {
 		return false;
 	}
 	QDir().mkpath(QFileInfo(destPath).absolutePath());
-	if (QFileInfo(sourcePath).canonicalFilePath()
-		== QFileInfo(destPath).canonicalFilePath()) {
+	const auto destInfo = QFileInfo(destPath);
+	if (destInfo.exists() && destInfo.isSymLink()) {
+		return false;
+	}
+	if (info.canonicalFilePath() == destInfo.canonicalFilePath()
+		&& !info.canonicalFilePath().isEmpty()) {
 		return true;
 	}
-	QFile::remove(destPath);
+	SafeRemoveStoreFile(destPath);
 	return QFile::copy(sourcePath, destPath);
 }
 
@@ -205,7 +243,7 @@ void PlayerCustomization::load() {
 		_settings.bgColor = bgColor;
 	}
 	const auto bgMedia = root.value(u"bgMediaPath"_q).toString();
-	if (!bgMedia.isEmpty() && QFileInfo::exists(bgMedia)) {
+	if (IsInsideStoreRoot(bgMedia)) {
 		_settings.bgMediaPath = bgMedia;
 	} else if (_settings.bgMode == PlayerBgMode::Media) {
 		_settings.bgMode = PlayerBgMode::Adaptive;
@@ -232,7 +270,7 @@ void PlayerCustomization::load() {
 		const auto obj = it.value().toObject();
 		TrackCustomEntry entry;
 		const auto cover = obj.value(u"coverPath"_q).toString();
-		if (!cover.isEmpty() && QFileInfo::exists(cover)) {
+		if (IsInsideStoreRoot(cover)) {
 			entry.coverPath = cover;
 			entry.coverIsVideo = IsVideoMediaPath(cover);
 		}
@@ -272,9 +310,10 @@ void PlayerCustomization::save() const {
 	}
 	root[u"tracks"_q] = tracksObj;
 
-	auto file = QFile(ConfigPath());
+	auto file = QSaveFile(ConfigPath());
 	if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
 		file.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
+		file.commit();
 	}
 }
 
@@ -310,7 +349,7 @@ bool PlayerCustomization::setBackgroundMedia(const QString &sourcePath) {
 		return false;
 	}
 	if (!_settings.bgMediaPath.isEmpty()) {
-		QFile::remove(_settings.bgMediaPath);
+		SafeRemoveStoreFile(_settings.bgMediaPath);
 	}
 	const auto dest = StoreRoot() + u"player_bg."_q + suffix;
 	if (!CopyLocalMediaFile(sourcePath, dest)) {
@@ -325,7 +364,7 @@ bool PlayerCustomization::setBackgroundMedia(const QString &sourcePath) {
 
 void PlayerCustomization::clearBackgroundMedia() {
 	if (!_settings.bgMediaPath.isEmpty()) {
-		QFile::remove(_settings.bgMediaPath);
+		SafeRemoveStoreFile(_settings.bgMediaPath);
 		_settings.bgMediaPath.clear();
 	}
 	if (_settings.bgMode == PlayerBgMode::Media) {
@@ -404,7 +443,7 @@ bool PlayerCustomization::setTrackCover(
 		}
 		auto &entry = _tracks[key];
 		if (!entry.coverPath.isEmpty() && entry.coverPath != dest) {
-			QFile::remove(entry.coverPath);
+			SafeRemoveStoreFile(entry.coverPath);
 		}
 		entry.coverPath = dest;
 		entry.coverIsVideo = IsVideoMediaPath(dest);
@@ -442,7 +481,7 @@ void PlayerCustomization::clearTrackCover(const QueueTrack &track) {
 		clearKey(meta);
 	}
 	if (!removedFile.isEmpty()) {
-		QFile::remove(removedFile);
+		SafeRemoveStoreFile(removedFile);
 	}
 	save();
 	notify();
